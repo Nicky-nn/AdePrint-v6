@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AdePrint Relay — Consola Central (Node.js + Fastify)</title>
+  <link rel="stylesheet" href="/ui/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">AP</div>
+        <div>
+          <h1>AdePrint Cloud Relay</h1>
+          <p class="subtitle">Node.js + Fastify + WebSocket · Control de Sucursales, Clientes y Túnel</p>
+        </div>
+      </div>
+      <form id="auth-form" class="auth-bar">
+        <input type="password" id="admin-secret" placeholder="Admin Secret (dev-admin-secret)" required />
+        <button type="submit" class="btn primary">Conectar</button>
+      </form>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi">
+        <span class="kpi-label">Sucursales</span>
+        <strong class="kpi-val" id="kpi-branches">0</strong>
+      </div>
+      <div class="kpi">
+        <span class="kpi-label">Túneles WS Online</span>
+        <strong class="kpi-val ok" id="kpi-online">0</strong>
+      </div>
+      <div class="kpi">
+        <span class="kpi-label">Clientes / Dispositivos</span>
+        <strong class="kpi-val" id="kpi-devices">0</strong>
+      </div>
+      <div class="kpi">
+        <span class="kpi-label">Impresoras Monitoreadas</span>
+        <strong class="kpi-val" id="kpi-printers">0</strong>
+      </div>
+      <div class="kpi">
+        <span class="kpi-label">RAM Proceso Server</span>
+        <strong class="kpi-val" id="kpi-ram">0 MB</strong>
+      </div>
+    </section>
+
+    <div id="global-toast" class="toast hidden"></div>
+
+    <div class="top-grid">
+      <section class="card">
+        <h2>Nueva Sucursal / Restaurante</h2>
+        <form id="branch-form" class="form-grid">
+          <label>
+            <span>ID de Sucursal (slug)</span>
+            <input type="text" id="b-id" placeholder="ej. sucursal-norte" required />
+          </label>
+          <label>
+            <span>Nombre</span>
+            <input type="text" id="b-name" placeholder="ej. Tacos El Centro" required />
+          </label>
+          <label>
+            <span>Límite Dispositivos (max_devices)</span>
+            <input type="number" id="b-max" value="5" min="1" max="500" required />
+          </label>
+          <label>
+            <span>API Key (opcional, auto-generada si vacía)</span>
+            <input type="text" id="b-key" placeholder="ap_live_..." />
+          </label>
+          <button type="submit" class="btn primary full">Crear Sucursal y Generar API Key</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Túnel Único del Servidor (print.tudominio.com)</h2>
+        <p class="muted">Este servidor Fastify atiende los túneles WebSocket (<code>/ws</code>) y las órdenes remotas (<code>POST /print</code>) en un único puerto. Expón este proceso con un solo túnel:</p>
+        <div class="code-box">
+          <div class="code-title">Cloudflare Tunnel (HTTPS + WebSocket wss:// automático sin abrir puertos)</div>
+          <code>cloudflared tunnel --url http://127.0.0.1:8080</code>
+        </div>
+        <div class="code-box">
+          <div class="code-title">Prioridad LAN desde POS Web (sin instalar nada en clientes)</div>
+          <code>GET /api/branch/lan-info → http://&lt;lan_ip&gt;:7777/print (fallback → /print)</code>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="row-between">
+        <h2>Sucursales, IPs LAN y Clientes Conectados</h2>
+        <button id="refresh-btn" class="btn ghost">Actualizar ahora</button>
+      </div>
+      <div id="branches-list" class="branches-list">
+        <div class="empty">Conecta con tu Admin Secret para ver las sucursales.</div>
+      </div>
+    </section>
+  </div>
+  <script src="/ui/app.js"></script>
+</body>
+</html>

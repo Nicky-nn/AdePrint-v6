@@ -1,0 +1,261 @@
+package cloud
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/adeprint/adeprint/agent/internal/discovery"
+	"github.com/adeprint/adeprint/agent/internal/printer"
+	"github.com/adeprint/adeprint/agent/internal/store"
+	"github.com/gorilla/websocket"
+)
+
+type wsEnvelope struct {
+	Type      string                  `json:"type"`
+	RequestID string                  `json:"request_id,omitempty"`
+	Job       *printer.PrintJob       `json:"job,omitempty"`
+	JobID     string                  `json:"job_id,omitempty"`
+	Status    string                  `json:"status,omitempty"`
+	Error     string                  `json:"error,omitempty"`
+	Printers  []printer.PrinterHealth `json:"printers,omitempty"`
+	LanIP     string                  `json:"lan_ip,omitempty"`
+	LanPort   int                     `json:"lan_port,omitempty"`
+}
+
+// Client maintains the optional WebSocket relay tunnel to the central server
+// so mobile/Safari clients that cannot reach the LAN directly can still print.
+type Client struct {
+	store  *store.Store
+	engine *printer.Engine
+	port   int
+
+	connected atomic.Bool
+
+	writeMu sync.Mutex
+	wsConn  *websocket.Conn
+
+	reconnectCh chan struct{}
+}
+
+func NewClient(st *store.Store, engine *printer.Engine, lanPort int) *Client {
+	if lanPort <= 0 {
+		lanPort = 7777
+	}
+	return &Client{
+		store:       st,
+		engine:      engine,
+		port:        lanPort,
+		reconnectCh: make(chan struct{}, 1),
+	}
+}
+
+func (c *Client) IsConnected() bool {
+	return c.connected.Load()
+}
+
+// Reconnect forces the WebSocket loop to drop any existing connection and reconnect immediately.
+func (c *Client) Reconnect() {
+	c.writeMu.Lock()
+	if c.wsConn != nil {
+		_ = c.wsConn.Close()
+	}
+	c.writeMu.Unlock()
+
+	select {
+	case c.reconnectCh <- struct{}{}:
+	default:
+	}
+}
+
+// RunWebSocketLoop keeps the agent connected to /ws on the server whenever server_url & api_key are set.
+func (c *Client) RunWebSocketLoop(ctx context.Context) {
+	backoff := 2 * time.Second
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		apiKey, _, _ := c.store.GetState(ctx, "api_key")
+		relayURL, _, _ := c.store.GetState(ctx, "relay_url")
+
+		if relayURL == "" {
+			c.connected.Store(false)
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.reconnectCh:
+				backoff = 2 * time.Second
+			case <-time.After(3 * time.Second):
+			}
+			continue
+		}
+
+		err := c.connectAndServeWS(ctx, relayURL, apiKey)
+		c.connected.Store(false)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("[cloud-ws] disconnected: %v (retrying in %s)", err, backoff)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.reconnectCh:
+			backoff = 2 * time.Second
+		case <-time.After(backoff):
+			if backoff < 30*time.Second {
+				backoff *= 2
+			}
+		}
+	}
+}
+
+func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string) error {
+	wsURL, err := toWebSocketURL(relayURL)
+	if err != nil {
+		return err
+	}
+
+	hdr := http.Header{}
+	if apiKey != "" {
+		hdr.Set("X-API-Key", apiKey)
+	}
+
+	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.DefaultDialer.DialContext(dialCtx, wsURL, hdr)
+	if err != nil {
+		return err
+	}
+
+	c.writeMu.Lock()
+	c.wsConn = conn
+	c.writeMu.Unlock()
+	c.connected.Store(true)
+	log.Printf("[cloud-ws] connected to %s", wsURL)
+
+	defer func() {
+		c.writeMu.Lock()
+		c.wsConn = nil
+		c.writeMu.Unlock()
+		_ = conn.Close()
+		c.connected.Store(false)
+	}()
+
+	// Periodically report LAN IP and printer status to the server.
+	stopReport := make(chan struct{})
+	defer close(stopReport)
+	go func() {
+		sendReport := func() {
+			if ip := discovery.GetLocalLANIP(); ip != "" {
+				_ = c.writeWSJSON(wsEnvelope{
+					Type:    "lan_info",
+					LanIP:   ip,
+					LanPort: c.port,
+				})
+			}
+			if reports, err := c.engine.ProbeAllPrinters(ctx); err == nil && len(reports) > 0 {
+				_ = c.SendPrinterStatus(reports)
+			}
+		}
+		sendReport()
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stopReport:
+				return
+			case <-ticker.C:
+				sendReport()
+			}
+		}
+	}()
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-stopReport:
+		}
+	}()
+
+	for {
+		var env wsEnvelope
+		if err := conn.ReadJSON(&env); err != nil {
+			return err
+		}
+		if env.Type == "print_job" && env.Job != nil {
+			job := *env.Job
+			if job.Source == "" {
+				job.Source = "cloud"
+			}
+			if job.JobID == "" {
+				job.JobID = fmt.Sprintf("cloud-%d", time.Now().UnixNano())
+			}
+			if job.PrinterAlias == "" {
+				if list, err := c.store.ListPrinterMappings(ctx); err == nil {
+					for _, p := range list {
+						if p.Enabled {
+							job.PrinterAlias = p.Alias
+							break
+						}
+					}
+				}
+			}
+			reqID := env.RequestID
+			go func() {
+				res := c.engine.Submit(ctx, job)
+				_ = c.writeWSJSON(wsEnvelope{
+					Type:      "print_ack",
+					RequestID: reqID,
+					JobID:     res.JobID,
+					Status:    res.Status,
+					Error:     res.Error,
+				})
+			}()
+		}
+	}
+}
+
+func (c *Client) SendPrinterStatus(reports []printer.PrinterHealth) error {
+	return c.writeWSJSON(wsEnvelope{
+		Type:     "printer_status",
+		Printers: reports,
+	})
+}
+
+func (c *Client) writeWSJSON(v any) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.wsConn == nil {
+		return fmt.Errorf("websocket not connected")
+	}
+	_ = c.wsConn.SetWriteDeadline(time.Now().Add(8 * time.Second))
+	return c.wsConn.WriteJSON(v)
+}
+
+func toWebSocketURL(httpURL string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(httpURL))
+	if err != nil {
+		return "", err
+	}
+	switch u.Scheme {
+	case "https":
+		u.Scheme = "wss"
+	case "http":
+		u.Scheme = "ws"
+	case "ws", "wss":
+	default:
+		u.Scheme = "wss"
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/ws"
+	return u.String(), nil
+}

@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AdePrint</title>
+  <link rel="icon" type="image/png" href="/assets/logo.png" />
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="/assets/logo.png" alt="AdePrint" class="brand-logo" />
+        <div>
+          <div class="brand-name">AdePrint</div>
+          <div class="brand-tagline mono">v6.0</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button type="button" class="nav-item active" data-view="home">
+          <span class="nav-ico" data-icon="home"></span>
+          <span>Inicio</span>
+        </button>
+        <button type="button" class="nav-item" data-view="queue">
+          <span class="nav-ico" data-icon="file-text"></span>
+          <span>Cola de impresión</span>
+          <span class="nav-pill" id="nav-jobs-count">0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="settings">
+          <span class="nav-ico" data-icon="settings"></span>
+          <span>Configuración</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="sys-status">
+          <span class="dot ok"></span>
+          <span>Sistema activo</span>
+        </div>
+        <button type="button" class="sys-lan mono" id="sidebar-copy-lan" title="Copiar dirección LAN">
+          <span id="sidebar-lan">127.0.0.1:7777</span>
+          <span class="copy-ico" data-icon="copy"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main">
+      <!-- VIEW: INICIO -->
+      <section class="view active" id="view-home">
+        <header class="page-head">
+          <div>
+            <h1>AdePrint</h1>
+            <p class="page-sub">Los equipos envían trabajos de impresión a <strong>AdePrint</strong> y este los despacha a tus impresoras.</p>
+          </div>
+          <div class="head-actions">
+            <button type="button" class="btn light" id="open-station-modal-btn">
+              <span class="btn-ico" data-icon="plus"></span>
+              <span>Agregar equipo</span>
+            </button>
+            <button type="button" class="btn dark" id="open-printer-modal-btn">
+              <span class="btn-ico" data-icon="radar"></span>
+              <span>Conectar impresora</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Octopus / Hub Topology Canvas -->
+        <section class="topology-card">
+          <div class="topology-grid" id="topology-grid">
+            <svg class="topology-svg" id="topology-svg" aria-hidden="true"></svg>
+
+            <!-- LEFT: INPUTS (Equipos: PC, Tablet, Celular) -->
+            <div class="topo-col">
+              <div class="col-label">
+                <span>ENTRADAS · EQUIPOS</span>
+                <span class="col-count mono" id="stations-count">0</span>
+              </div>
+              <div class="nodes-list" id="stations-list"></div>
+              <button type="button" class="add-node-btn" id="inline-add-station-btn">
+                <span class="btn-ico" data-icon="plus"></span>
+                <span>Agregar equipo</span>
+              </button>
+            </div>
+
+            <!-- CENTER: ADEPRINT HUB -->
+            <div class="topo-center">
+              <div class="hub-card" id="hub-node">
+                <div class="hub-top-pill">
+                  <span class="dot ok"></span>
+                  <span>Activo · v6.0</span>
+                </div>
+                <div class="hub-logo-wrap">
+                  <img src="/assets/logo.png" alt="AdePrint" class="hub-logo" />
+                </div>
+                <div class="hub-title">AdePrint</div>
+                <div class="hub-lan mono" id="hub-lan-ip">127.0.0.1:7777</div>
+                <div class="hub-badges">
+                  <span class="mini-pill ok">LAN :7777</span>
+                  <span class="mini-pill" id="hub-cloud-pill">Solo LAN</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- RIGHT: OUTPUTS (Impresoras ESC/POS) -->
+            <div class="topo-col">
+              <div class="col-label">
+                <span>SALIDAS · IMPRESORAS</span>
+                <span class="col-count mono" id="printers-count">0</span>
+              </div>
+              <div class="nodes-list" id="printers-list"></div>
+              <button type="button" class="add-node-btn" id="inline-add-printer-btn">
+                <span class="btn-ico" data-icon="plus"></span>
+                <span>Conectar impresora</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Bottom Row: Print Queue + Summary -->
+        <div class="bottom-grid">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="title-ico" data-icon="file-text"></span>
+                <h2>Cola de impresión</h2>
+              </div>
+              <button type="button" class="link-btn" data-jump="queue">Ver todas &rarr;</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Trabajo / ID</th>
+                    <th>Impresora</th>
+                    <th>Origen</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="home-jobs-body">
+                  <tr><td colspan="4" class="empty">Sin trabajos recientes todavía</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card summary-card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="title-ico" data-icon="activity"></span>
+                <h2>Resumen</h2>
+              </div>
+            </div>
+            <div class="stats-row">
+              <div class="stat-item">
+                <div class="stat-num mono" id="stat-stations">0</div>
+                <div class="stat-lbl">Equipos</div>
+              </div>
+              <div class="stat-item">
+                <div class="stat-num mono" id="stat-printers">0</div>
+                <div class="stat-lbl">Impresoras</div>
+              </div>
+              <div class="stat-item">
+                <div class="stat-num mono ok-text" id="stat-printed">0</div>
+                <div class="stat-lbl">Impresos</div>
+              </div>
+            </div>
+            <div class="summary-note">
+              <span class="dot ok"></span>
+              <span>Aceptando trabajos en red local sin instalación en otros equipos.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: COLA DE IMPRESIÓN -->
+      <section class="view" id="view-queue">
+        <header class="page-head">
+          <div>
+            <h1>Cola de impresión</h1>
+            <p class="page-sub">Trabajos procesados por AdePrint desde red local o nube.</p>
+          </div>
+        </header>
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Job ID</th>
+                  <th>Impresora</th>
+                  <th>Origen</th>
+                  <th>Estado</th>
+                  <th>Detalle</th>
+                </tr>
+              </thead>
+              <tbody id="full-jobs-body">
+                <tr><td colspan="5" class="empty">Sin trabajos registrados todavía</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: CONFIGURACIÓN -->
+      <section class="view" id="view-settings">
+        <header class="page-head">
+          <div>
+            <h1>Configuración</h1>
+            <p class="page-sub">Dirección de red local y conexión opcional a la nube para Safari / celulares.</p>
+          </div>
+        </header>
+
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>Red Local (Prioridad 1)</h2>
+              <span class="mini-pill ok">Activo</span>
+            </div>
+            <p class="card-note">Cualquier equipo en tu misma red puede imprimir directo a esta dirección sin instalar nada.</p>
+            <div class="copy-box">
+              <span class="mono" id="settings-lan-url">http://127.0.0.1:7777</span>
+              <button type="button" class="btn light sm" id="settings-copy-lan">Copiar</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Servidor Nube (Fallback Safari / Móvil)</h2>
+              <span class="mini-pill" id="settings-cloud-pill">Solo LAN</span>
+            </div>
+            <p class="card-note">Opcional. Si un celular o Safari bloquea la impresión directa por red local, el trabajo sube al servidor y baja a AdePrint.</p>
+            <form id="config-form" class="form-stack">
+              <label class="field">
+                <span>URL del servidor</span>
+                <input type="url" id="relay_url" placeholder="https://print.tudominio.com" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Token de conexión (opcional por ahora)</span>
+                <input type="password" id="token" placeholder="Dejar vacío en modo acceso libre" autocomplete="new-password" />
+              </label>
+              <div class="form-foot">
+                <span class="mono muted-sm" id="token-status">Sin token</span>
+                <button type="submit" class="btn dark">Guardar y conectar</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: AGREGAR EQUIPO (PC / Tablet / Celular) -->
+  <div class="modal-backdrop hidden" id="station-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="station-modal-title">
+      <div class="modal-head">
+        <div>
+          <h3 id="station-modal-title">Agregar equipo</h3>
+          <p class="modal-sub">Elegí qué tipo de dispositivo se conectará a AdePrint.</p>
+        </div>
+        <button type="button" class="icon-close" data-close="station-modal" aria-label="Cerrar">&times;</button>
+      </div>
+      <form id="station-form" class="modal-body">
+        <div class="type-picker" id="type-picker">
+          <button type="button" class="type-option active" data-type="pc">
+            <span class="type-ico" data-icon="laptop"></span>
+            <span class="type-name">PC / Laptop</span>
+            <span class="type-hint">Red LAN directa</span>
+          </button>
+          <button type="button" class="type-option" data-type="tablet">
+            <span class="type-ico" data-icon="tablet"></span>
+            <span class="type-name">Tablet</span>
+            <span class="type-hint">LAN o Nube</span>
+          </button>
+          <button type="button" class="type-option" data-type="mobile">
+            <span class="type-ico" data-icon="smartphone"></span>
+            <span class="type-name">Celular</span>
+            <span class="type-hint">Fallback Nube</span>
+          </button>
+        </div>
+        <label class="field">
+          <span>Nombre del equipo</span>
+          <input type="text" id="station-name" placeholder="Ej. PC Oficina 1, Recepción, Tablet 1" autocomplete="off" required />
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn light" data-close="station-modal">Cancelar</button>
+          <button type="submit" class="btn dark">Agregar equipo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CONECTAR IMPRESORA (Autodescubrimiento USB & Red :9100) -->
+  <div class="modal-backdrop hidden" id="printer-modal">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="printer-modal-title">
+      <div class="modal-head">
+        <div>
+          <h3 id="printer-modal-title">Detectar impresoras ESC/POS</h3>
+          <p class="modal-sub">Escaneo automático por USB (sin instalar driver) y Red local <span class="mono">:9100</span>.</p>
+        </div>
+        <button type="button" class="icon-close" data-close="printer-modal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="scan-bar">
+          <div class="scan-info">
+            <span class="dot ok" id="modal-scan-dot"></span>
+            <span id="modal-scan-text">Listo para escanear</span>
+          </div>
+          <button type="button" class="btn dark sm" id="modal-scan-btn">
+            <span class="btn-ico" id="modal-scan-ico" data-icon="refresh"></span>
+            <span id="modal-scan-label">Escanear ahora</span>
+          </button>
+        </div>
+
+        <div class="detected-modal-list" id="modal-detected-list">
+          <div class="empty-block">Buscando impresoras conectadas...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFIGURAR IMPRESORA (Alias, Ancho 58/80mm, Corte automático) -->
+  <div class="modal-backdrop hidden" id="edit-printer-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-printer-title">
+      <div class="modal-head">
+        <div>
+          <h3 id="edit-printer-title">Configurar impresora</h3>
+          <p class="modal-sub mono" id="edit-printer-target">—</p>
+        </div>
+        <button type="button" class="icon-close" data-close="edit-printer-modal" aria-label="Cerrar">&times;</button>
+      </div>
+      <form id="edit-printer-form" class="modal-body">
+        <label class="field">
+          <span>Nombre / Alias</span>
+          <input type="text" id="edit-printer-alias" autocomplete="off" required />
+        </label>
+
+        <div class="field">
+          <span>Ancho de papel térmico (mm)</span>
+          <div class="mm-input-row">
+            <div class="mm-input-wrap">
+              <input type="number" id="edit-printer-width" min="32" max="150" step="1" value="80" required />
+              <span class="mm-unit mono">mm</span>
+            </div>
+            <div class="mm-presets">
+              <button type="button" class="mm-chip mono" data-width="58">58</button>
+              <button type="button" class="mm-chip mono" data-width="76">76</button>
+              <button type="button" class="mm-chip mono" data-width="80">80</button>
+              <button type="button" class="mm-chip mono" data-width="112">112</button>
+            </div>
+          </div>
+        </div>
+
+        <label class="switch-row">
+          <div>
+            <div class="switch-title">Corte automático de papel</div>
+            <div class="type-hint">Envía comando de cuchilla al terminar cada impresión</div>
+          </div>
+          <input type="checkbox" id="edit-printer-autocut" class="toggle-input" checked />
+        </label>
+
+        <div class="modal-foot">
+          <button type="button" class="btn light" data-close="edit-printer-modal">Cancelar</button>
+          <button type="submit" class="btn dark">Guardar cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CONECTAR EQUIPO (Link de prueba LAN + Endpoint API) -->
+  <div class="modal-backdrop hidden" id="connect-station-modal">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="connect-station-title">
+      <div class="modal-head">
+        <div>
+          <h3 id="connect-station-title">Conectar equipo</h3>
+          <p class="modal-sub" id="connect-station-sub">Abrí este enlace desde ese equipo en tu misma red Wi-Fi / LAN (no requiere instalar nada).</p>
+        </div>
+        <button type="button" class="icon-close" data-close="connect-station-modal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <span>Enlace de prueba directa (abrilo desde el otro equipo)</span>
+          <div class="copy-box">
+            <span class="mono" id="connect-client-url" style="overflow:hidden;text-overflow:ellipsis;">—</span>
+            <button type="button" class="btn dark sm" id="copy-client-url-btn">Copiar enlace</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Endpoint API para integrar en tu sistema web (LAN directa)</span>
+          <pre class="code-block mono" id="connect-code-snippet"></pre>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn light" id="copy-snippet-btn">Copiar código</button>
+          <button type="button" class="btn dark" data-close="connect-station-modal">Listo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT-CLICK CONTEXT MENU FOR PRINTERS -->
+  <div id="printer-context-menu" class="ctx-menu hidden" role="menu">
+    <button type="button" class="ctx-item" id="ctx-edit">
+      <span class="ctx-ico" data-icon="settings"></span>
+      <span>Configurar (tamaño / corte)</span>
+    </button>
+    <button type="button" class="ctx-item" id="ctx-test">
+      <span class="ctx-ico" data-icon="play"></span>
+      <span>Imprimir prueba</span>
+    </button>
+    <div class="ctx-sep"></div>
+    <button type="button" class="ctx-item danger" id="ctx-delete">
+      <span class="ctx-ico" data-icon="trash"></span>
+      <span>Desconectar</span>
+    </button>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

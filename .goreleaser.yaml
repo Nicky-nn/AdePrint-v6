@@ -1,0 +1,76 @@
+version: 2
+
+project_name: adeprint
+
+before:
+  hooks:
+    - go work sync
+
+builds:
+  - id: adeprint-agent
+    dir: agent
+    main: ./cmd/adeprint-agent
+    binary: adeprint-agent
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - windows
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: agent-archive
+    ids:
+      - adeprint-agent
+    name_template: "adeprint-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - src: agent/packaging/windows/adeprint-agent.iss
+        dst: packaging/windows/adeprint-agent.iss
+      - src: agent/packaging/macos/open-panel.sh
+        dst: packaging/macos/open-panel.sh
+
+brews:
+  - name: adeprint-agent
+    ids:
+      - agent-archive
+    repository:
+      owner: adeprint
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Formula
+    homepage: "https://print.tudominio.com"
+    description: "Agente local multi-sucursal ESC/POS e IPP para AdePrint (sin .dmg)"
+    license: "MIT"
+    install: |
+      bin.install "adeprint-agent"
+      bin.install "packaging/macos/open-panel.sh" => "adeprint-panel"
+    service: |
+      run [opt_bin/"adeprint-agent", "--run"]
+      keep_alive true
+      working_dir var/"adeprint"
+      log_path var/"log/adeprint-agent.log"
+      error_log_path var/"log/adeprint-agent.err.log"
+    caveats: |
+      1. Registra el dominio local sin mostrar localhost:
+         sudo #{opt_bin}/adeprint-agent --setup-hosts
+      2. Inicia el servicio en segundo plano:
+         brew services start adeprint-agent
+      3. Abre el panel en modo aplicacion:
+         #{opt_bin}/adeprint-panel
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  draft: false
