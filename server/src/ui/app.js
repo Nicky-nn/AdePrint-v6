@@ -1,206 +1,147 @@
-const STORAGE_KEY = 'adeprint_admin_secret';
+const endpointUrl = `${location.origin}/print`;
+document.getElementById('endpoint-url').textContent = endpointUrl;
 
-function getSecret() {
-  return localStorage.getItem(STORAGE_KEY) || 'dev-admin-secret';
-}
-
-function showToast(msg, isErr = false) {
-  const el = document.getElementById('global-toast');
-  el.textContent = msg;
+function showToast(text, isErr = false) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
   el.className = isErr ? 'toast err' : 'toast';
-  setTimeout(() => { el.className = 'toast hidden'; }, 5000);
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { el.className = 'toast hidden'; }, 3600);
 }
 
-async function adminAPI(path, opts = {}) {
-  const res = await fetch(path, {
-    ...opts,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Admin-Secret': getSecret(),
-      ...(opts.headers || {}),
-    },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
-}
-
-async function loadOverview() {
+document.getElementById('copy-endpoint-btn').addEventListener('click', async () => {
   try {
-    const data = await adminAPI('/api/admin/overview');
-    document.getElementById('kpi-branches').textContent = data.summary.total_branches;
-    document.getElementById('kpi-online').textContent = data.summary.online_branches;
-    document.getElementById('kpi-devices').textContent = data.summary.total_devices;
-    document.getElementById('kpi-printers').textContent = data.summary.total_printers;
-    document.getElementById('kpi-ram').textContent = `${data.summary.rss_mb} MB`;
-    renderBranches(data.branches || []);
-  } catch (err) {
-    document.getElementById('branches-list').innerHTML =
-      `<div class="empty">Error cargando consola: ${escapeHtml(err.message)}. Verifica tu Admin Secret.</div>`;
-  }
-}
-
-function renderBranches(branches) {
-  const container = document.getElementById('branches-list');
-  if (!branches.length) {
-    container.innerHTML = '<div class="empty">No hay sucursales registradas todavía.</div>';
-    return;
-  }
-
-  container.innerHTML = branches.map((item) => {
-    const b = item.branch;
-    const devices = item.devices || [];
-    const printers = item.printers || [];
-    const isOnline = item.ws_online;
-    const isActive = b.license_status === 'active';
-
-    const validStr = b.license_valid_until > 0
-      ? new Date(b.license_valid_until * 1000).toLocaleDateString()
-      : 'Sin activar';
-
-    const lanStr = b.lan_ip ? `${b.lan_ip}:${b.lan_port || 7777}` : 'No reportada';
-
-    const printersHTML = printers.length
-      ? printers.map((p) => `
-        <div class="item-row">
-          <div><strong>${escapeHtml(p.alias)}</strong> <code>${escapeHtml(p.driver_type)}</code></div>
-          <div class="badges">
-            <span class="badge ${p.status === 'online' ? 'ok' : (p.status === 'no_paper' || p.status === 'cover_open' ? 'warn' : 'err')}">${escapeHtml(p.status)}</span>
-            ${isOnline ? `<button class="btn secondary small" onclick="testCloudPrint('${escapeAttr(b.id)}','${escapeAttr(p.alias)}')">Test Nube</button>` : ''}
-          </div>
-        </div>`).join('')
-      : '<div class="muted small">Sin impresoras reportadas</div>';
-
-    const devicesHTML = devices.length
-      ? devices.map((d) => `
-        <div class="item-row">
-          <div><strong>${escapeHtml(d.name)}</strong> (${escapeHtml(d.device_type)})</div>
-          <button class="btn danger small" onclick="revokeDevice('${escapeAttr(b.id)}','${escapeAttr(d.id)}')">Revocar</button>
-        </div>`).join('')
-      : '<div class="muted small">Sin clientes vinculados</div>';
-
-    return `
-      <div class="branch-card">
-        <div class="branch-head">
-          <div>
-            <div class="branch-title">${escapeHtml(b.name)} <code>${escapeHtml(b.id)}</code></div>
-            <div class="branch-meta">
-              API Key: <code>${escapeHtml(b.api_key)}</code>
-              <button class="btn ghost small" onclick="copyText('${escapeAttr(b.api_key)}')">Copiar</button><br/>
-              IP LAN Padre: <code>${escapeHtml(lanStr)}</code>
-              · Machine ID: <code>${escapeHtml(b.machine_id || '—')}</code>
-              · Licencia hasta: <strong>${escapeHtml(validStr)}</strong>
-            </div>
-          </div>
-          <div class="badges">
-            <span class="badge ${isOnline ? 'ok' : 'err'}">${isOnline ? 'WS Online' : 'Offline'}</span>
-            <span class="badge ${isActive ? 'ok' : 'err'}">${escapeHtml(b.license_status)}</span>
-            <span class="badge">Clientes: ${devices.length} / ${b.max_devices}</span>
-            <button class="btn ${isActive ? 'danger' : 'primary'} small" onclick="toggleBranchStatus('${escapeAttr(b.id)}','${isActive ? 'suspended' : 'active'}')">
-              ${isActive ? 'Suspender' : 'Reactivar'}
-            </button>
-          </div>
-        </div>
-        <div class="sub-grid">
-          <div class="sub-box">
-            <h3>Impresoras reportadas (${printers.length})</h3>
-            <div class="pill-list">${printersHTML}</div>
-          </div>
-          <div class="sub-box">
-            <h3>Dispositivos / Clientes (${devices.length}/${b.max_devices})</h3>
-            <div class="pill-list">${devicesHTML}</div>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
-}
-
-window.copyText = async (txt) => {
-  try {
-    await navigator.clipboard.writeText(txt);
-    showToast('API Key copiada al portapapeles.');
+    await navigator.clipboard.writeText(endpointUrl);
+    showToast(`Copiado: ${endpointUrl}`);
   } catch {
-    showToast(`API Key: ${txt}`);
-  }
-};
-
-window.toggleBranchStatus = async (branchId, newStatus) => {
-  try {
-    await adminAPI(`/api/admin/branches/${encodeURIComponent(branchId)}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ license_status: newStatus }),
-    });
-    showToast(`Sucursal ${branchId} actualizada a ${newStatus}.`);
-    loadOverview();
-  } catch (err) {
-    showToast(err.message, true);
-  }
-};
-
-window.revokeDevice = async (branchId, devId) => {
-  try {
-    await adminAPI(`/api/admin/branches/${encodeURIComponent(branchId)}/devices/${encodeURIComponent(devId)}`, {
-      method: 'DELETE',
-    });
-    showToast('Dispositivo revocado.');
-    loadOverview();
-  } catch (err) {
-    showToast(err.message, true);
-  }
-};
-
-window.testCloudPrint = async (branchId, alias) => {
-  try {
-    const res = await adminAPI(`/api/admin/branches/${encodeURIComponent(branchId)}/test-print`, {
-      method: 'POST',
-      body: JSON.stringify({ printer_alias: alias }),
-    });
-    showToast(`Orden enviada por túnel WS (${alias}): ${res.status}`);
-  } catch (err) {
-    showToast(err.message, true);
-  }
-};
-
-document.getElementById('auth-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const val = document.getElementById('admin-secret').value.trim();
-  if (val) localStorage.setItem(STORAGE_KEY, val);
-  loadOverview();
-});
-
-document.getElementById('branch-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try {
-    const created = await adminAPI('/api/admin/branches', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: document.getElementById('b-id').value.trim(),
-        name: document.getElementById('b-name').value.trim(),
-        max_devices: Number(document.getElementById('b-max').value) || 5,
-        api_key: document.getElementById('b-key').value.trim(),
-      }),
-    });
-    showToast(`Sucursal creada: ${created.name} — API Key: ${created.api_key}`);
-    e.target.reset();
-    document.getElementById('b-max').value = 5;
-    loadOverview();
-  } catch (err) {
-    showToast(err.message, true);
+    showToast(endpointUrl);
   }
 });
 
-document.getElementById('refresh-btn').addEventListener('click', loadOverview);
+document.getElementById('test-print-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('test-print-btn');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/test-print', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error');
+    showToast(`Prueba enviada al agente (${data.status})`);
+    loadLive();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function dotClass(st) {
+  if (st === 'online' || st === 'printed') return 'ok';
+  if (st === 'sending') return 'warn';
+  return 'err';
+}
+
+function statusLabel(st) {
+  const m = {
+    sending: 'Enviando al agente...',
+    printed: 'Impreso',
+    already_printed: 'Duplicado',
+    expired: 'Expirado',
+    error: 'Error',
+    online: 'En línea',
+    offline: 'Offline',
+    no_paper: 'Sin papel',
+    cover_open: 'Tapa abierta',
+  };
+  return m[st] || st || '—';
+}
+
+async function loadLive() {
+  try {
+    const res = await fetch('/api/live');
+    const data = await res.json();
+
+    document.getElementById('top-ram').textContent = `${data.rss_mb} MB`;
+
+    const topPill = document.getElementById('top-agent-pill');
+    const topDot = document.getElementById('top-agent-dot');
+    const topText = document.getElementById('top-agent-text');
+    const hubDot = document.getElementById('hub-dot');
+    const hubText = document.getElementById('hub-state-text');
+    const incTitle = document.getElementById('incoming-title');
+
+    if (data.sending_count > 0) {
+      topPill.className = 'pill warn';
+      topDot.className = 'dot warn';
+      topText.textContent = 'Enviando al agente...';
+      hubDot.className = 'dot warn';
+      hubText.textContent = 'Mandando al agente';
+      incTitle.textContent = `Conectado · Enviando (${data.sending_count})`;
+    } else if (data.agent_online) {
+      topPill.className = 'pill ok';
+      topDot.className = 'dot ok';
+      topText.textContent = 'Agente conectado';
+      hubDot.className = 'dot ok';
+      hubText.textContent = 'Conectado';
+      incTitle.textContent = 'Listo para imprimir';
+    } else {
+      topPill.className = 'pill';
+      topDot.className = 'dot';
+      topText.textContent = 'Esperando agente';
+      hubDot.className = 'dot';
+      hubText.textContent = 'Sin agente';
+      incTitle.textContent = 'Esperando conexión';
+    }
+
+    document.getElementById('hub-lan').textContent = data.lan_ip ? `${data.lan_ip}:7777` : 'Sin agente en línea';
+    document.getElementById('test-print-btn').disabled = !data.agent_online;
+
+    const pWrap = document.getElementById('printers-list');
+    const printers = data.printers || [];
+    if (!data.agent_online && !printers.length) {
+      pWrap.innerHTML = '<div class="empty-inline">Ningún agente conectado</div>';
+    } else if (!printers.length) {
+      pWrap.innerHTML = '<div class="empty-inline">Agente conectado (sin impresoras aún)</div>';
+    } else {
+      pWrap.innerHTML = printers.map((p) => `
+        <div class="printer-row">
+          <span class="printer-name">${escapeHtml(p.alias)}</span>
+          <span class="printer-status">
+            <span class="dot ${dotClass(p.status)}"></span>
+            ${statusLabel(p.status)}
+          </span>
+        </div>
+      `).join('');
+    }
+
+    const jobs = data.recent_jobs || [];
+    document.getElementById('jobs-count').textContent = `${jobs.length} trabajos`;
+    const tbody = document.getElementById('jobs-body');
+    if (!jobs.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty">Sin impresiones recientes</td></tr>';
+    } else {
+      tbody.innerHTML = jobs.map((j) => `
+        <tr>
+          <td class="mono">${escapeHtml(j.job_id)}</td>
+          <td><strong>${escapeHtml(j.printer_alias)}</strong></td>
+          <td class="mono muted-sm">${escapeHtml(j.source)}</td>
+          <td><span class="status-inline"><span class="dot ${dotClass(j.status)}"></span>${statusLabel(j.status)}</span></td>
+        </tr>
+      `).join('');
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
 }
-function escapeAttr(s) {
-  return escapeHtml(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-}
 
-document.getElementById('admin-secret').value = getSecret();
-loadOverview();
-setInterval(loadOverview, 5000);
+loadLive();
+setInterval(loadLive, 2500);

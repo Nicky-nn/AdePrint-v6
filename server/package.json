@@ -1,17 +1,14 @@
 {
   "name": "adeprint-server",
-  "version": "1.0.0",
-  "description": "AdePrint Cloud Relay & Ed25519 Licensing Server (Node.js + Fastify + WebSocket + SQLite)",
+  "version": "6.0.0",
+  "description": "AdePrint Lightweight Relay Server (Node.js native HTTP + WebSocket)",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "start:demo": "node src/index.js --seed-demo",
-    "keygen": "node src/index.js --keygen",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/relay.test.js"
   },
   "dependencies": {
-    "@fastify/websocket": "^11.0.1",
-    "fastify": "^5.2.1"
+    "ws": "^8.18.0"
   }
 }
