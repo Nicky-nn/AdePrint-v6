@@ -1042,6 +1042,19 @@ export function createServer(customOpts = {}) {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/print') {
+      sendJSON(res, 405, {
+        error: 'Usá POST /print con Content-Type: application/json',
+        example: {
+          agent_id: 'ag_xxxxxxxx',
+          station_id: 'st_xxxxxxxx',
+          device_id: 'dev_xxxxxxxx',
+          payload: 'Hola desde Python',
+        },
+      });
+      return;
+    }
+
     // Smart open-access POST /print routed strictly to target agent_id
     if (req.method === 'POST' && pathname === '/print') {
       let body;
@@ -1081,7 +1094,8 @@ export function createServer(customOpts = {}) {
           user_agent: req.headers['user-agent'] || '',
           client_ip: clientIP,
         });
-        const code = ack.status === 'error' || ack.status === 'expired' ? 422 : 200;
+        const isBindErr = ack.status === 'error' && /pertenece a otro equipo|no registrado|no autorizado/i.test(String(ack.error || ''));
+        const code = isBindErr ? 403 : (ack.status === 'error' || ack.status === 'expired' ? 422 : 200);
         sendJSON(res, code, ack);
       } catch (err) {
         sendJSON(res, err.statusCode || 502, { error: err.message });
