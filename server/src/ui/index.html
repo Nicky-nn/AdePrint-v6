@@ -4,8 +4,8 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>AdePrint Server</title>
-        <link rel="icon" type="image/png" href="/ui/logo.png?v=13" />
-        <link rel="stylesheet" href="/ui/styles.css?v=13" />
+        <link rel="icon" type="image/png" href="/ui/logo.png?v=14" />
+        <link rel="stylesheet" href="/ui/styles.css?v=14" />
     </head>
     <body>
         <!-- AUTH SCREEN: First-time Setup OR Login -->
@@ -296,8 +296,18 @@
             <!-- Developer API Integration Card -->
             <section class="card" style="margin-top:18px;">
                 <div class="card-head">
-                    <h2>SDK</h2>
+                    <div>
+                        <h2>Integración API</h2>
+                        <span class="muted-sm">El SDK maneja automáticamente Local &rarr; LAN &rarr; Nube. También podés llamar directo a <code>POST /print</code> desde cualquier lenguaje.</span>
+                    </div>
                     <button type="button" class="btn light sm" id="copy-server-api-btn">Copiar</button>
+                </div>
+                <div class="lang-tabs" id="server-lang-tabs">
+                    <button type="button" class="lang-tab active" data-lang="sdk">JS (SDK)</button>
+                    <button type="button" class="lang-tab" data-lang="js">JS (fetch)</button>
+                    <button type="button" class="lang-tab" data-lang="php">PHP</button>
+                    <button type="button" class="lang-tab" data-lang="python">Python</button>
+                    <button type="button" class="lang-tab" data-lang="curl">cURL</button>
                 </div>
                 <pre class="code-block mono" id="server-api-example"></pre>
             </section>
@@ -407,6 +417,6 @@
         </div>
 
         <div id="toast" class="toast hidden" role="status"></div>
-        <script src="/ui/app.js?v=13"></script>
+        <script src="/ui/app.js?v=14"></script>
     </body>
 </html>

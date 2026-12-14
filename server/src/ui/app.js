@@ -4,6 +4,18 @@ document.getElementById('endpoint-url').textContent = endpointUrl;
 let authMode = 'login'; // 'setup' | 'login'
 let pollTimer = null;
 let myToken = '';
+let serverDocLang = 'sdk';
+let serverSnippets = {};
+
+document.querySelectorAll('#server-lang-tabs .lang-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    serverDocLang = btn.dataset.lang;
+    document.querySelectorAll('#server-lang-tabs .lang-tab').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    const el = document.getElementById('server-api-example');
+    if (el && serverSnippets[serverDocLang]) el.textContent = serverSnippets[serverDocLang];
+  });
+});
 
 function showToast(text, isErr = false) {
   const el = document.getElementById('toast');
@@ -354,7 +366,8 @@ async function loadLive() {
     const samplePrinter = agents[0]?.printers?.[0]?.alias || 'impresora_1';
     const apiExampleEl = document.getElementById('server-api-example');
     if (apiExampleEl) {
-      apiExampleEl.textContent = `<script src="${location.origin}/sdk.js"></script>
+      serverSnippets = {
+        sdk: `<script src="${location.origin}/sdk.js"></script>
 <script>
   AdePrint.init({
     lanUrl: '${sampleLan}',
@@ -365,7 +378,40 @@ async function loadLive() {
     printer: '${samplePrinter}',
     url: 'https://tu-sistema.com/documento.pdf'
   });
-</script>`;
+</script>`,
+        js: `await fetch('${endpointUrl}', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    agent_id: '${sampleAgent}',
+    printer_alias: '${samplePrinter}',
+    url: 'https://tu-sistema.com/documento.pdf'
+  })
+});`,
+        php: `$ch = curl_init('${endpointUrl}');
+curl_setopt_array($ch, [
+  CURLOPT_POST => true,
+  CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+  CURLOPT_POSTFIELDS => json_encode([
+    'agent_id' => '${sampleAgent}',
+    'printer_alias' => '${samplePrinter}',
+    'url' => 'https://tu-sistema.com/documento.pdf'
+  ])
+]);
+$res = curl_exec($ch);`,
+        python: `import requests
+
+requests.post('${endpointUrl}', json={
+    'agent_id': '${sampleAgent}',
+    'printer_alias': '${samplePrinter}',
+    'url': 'https://tu-sistema.com/documento.pdf'
+})`,
+        curl: `curl -X POST ${endpointUrl} \\
+  -H "Content-Type: application/json" \\
+  -d '{"agent_id":"${sampleAgent}","printer_alias":"${samplePrinter}","url":"https://tu-sistema.com/documento.pdf"}'`
+      };
+      apiExampleEl.textContent = serverSnippets[serverDocLang];
     }
     if (!agents.length) {
       agentsWrap.innerHTML = '<div class="empty-inline">Ningún agente conectado</div>';

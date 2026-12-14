@@ -1158,6 +1158,34 @@ td.empty,
     gap: 16px;
 }
 
+.lang-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.lang-tab {
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-soft);
+    color: var(--ink-mid);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.lang-tab:hover {
+    border-color: var(--border-strong);
+    color: var(--ink);
+}
+.lang-tab.active {
+    background: var(--dark);
+    border-color: var(--dark);
+    color: #ffffff;
+}
+
 .code-block {
     margin: 0;
     padding: 12px 14px;

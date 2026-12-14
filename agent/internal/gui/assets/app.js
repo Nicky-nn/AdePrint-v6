@@ -627,14 +627,22 @@ document
 document.getElementById("copy-doc-smart").addEventListener("click", async () => {
     try {
         await navigator.clipboard.writeText(document.getElementById("doc-code-smart").textContent);
-        showToast("Ejemplo copiado");
+        showToast("Código copiado");
     } catch {}
 });
-document.getElementById("copy-doc-hybrid").addEventListener("click", async () => {
-    try {
-        await navigator.clipboard.writeText(document.getElementById("doc-code-hybrid").textContent);
-        showToast("Función híbrida copiada");
-    } catch {}
+
+let agentDocLang = "sdk";
+let agentSnippets = {};
+
+document.querySelectorAll("#agent-lang-tabs .lang-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+        agentDocLang = btn.dataset.lang;
+        document.querySelectorAll("#agent-lang-tabs .lang-tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        if (agentSnippets[agentDocLang]) {
+            document.getElementById("doc-code-smart").textContent = agentSnippets[agentDocLang];
+        }
+    });
 });
 
 // Right-Click Context Menu for Printers
@@ -888,11 +896,13 @@ async function loadStatus() {
         document.getElementById("doc-cloud-endpoint").textContent = hasCloud ? `${cloudBase}/print` : "No configurado (Solo LAN)";
 
         const sdkSrc = hasCloud ? `${cloudBase}/sdk.js` : `${state.lanUrl}/sdk.js`;
+        const printEndpoint = hasCloud ? `${cloudBase}/print` : `${state.lanUrl}/print`;
         const initLines = hasCloud
             ? `  AdePrint.init({\n    lanUrl: '${state.lanUrl}',\n    relayUrl: '${cloudBase}',\n    agentId: '${agentId}'\n  });`
             : `  AdePrint.init({\n    lanUrl: '${state.lanUrl}'\n  });`;
 
-        const smartCode = `<script src="${sdkSrc}"></script>
+        agentSnippets = {
+            sdk: `<script src="${sdkSrc}"></script>
 <script>
 ${initLines}
 
@@ -900,14 +910,37 @@ ${initLines}
     printer: '${firstPrinter}',
     url: 'https://tu-sistema.com/documento.pdf'
   });
-</script>`;
+</script>`,
+            js: `await fetch('${printEndpoint}', {
+  method: 'POST',${hasCloud ? "" : "\n  targetAddressSpace: 'local',"}
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({${hasCloud ? `\n    agent_id: '${agentId}',` : ""}
+    printer_alias: '${firstPrinter}',
+    url: 'https://tu-sistema.com/documento.pdf'
+  })
+});`,
+            php: `$ch = curl_init('${printEndpoint}');
+curl_setopt_array($ch, [
+  CURLOPT_POST => true,
+  CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+  CURLOPT_POSTFIELDS => json_encode([${hasCloud ? `\n    'agent_id' => '${agentId}',` : ""}
+    'printer_alias' => '${firstPrinter}',
+    'url' => 'https://tu-sistema.com/documento.pdf'
+  ])
+]);
+$res = curl_exec($ch);`,
+            python: `import requests
 
-        const hybridCode = `await AdePrint.print({
-  printer: '${firstPrinter}',
-  payload: 'Comprobante #001\\n'
-});`;
-        document.getElementById("doc-code-smart").textContent = smartCode;
-        document.getElementById("doc-code-hybrid").textContent = hybridCode;
+requests.post('${printEndpoint}', json={${hasCloud ? `\n    'agent_id': '${agentId}',` : ""}
+    'printer_alias': '${firstPrinter}',
+    'url': 'https://tu-sistema.com/documento.pdf'
+})`,
+            curl: `curl -X POST ${printEndpoint} \\
+  -H "Content-Type: application/json" \\
+  -d '{${hasCloud ? `"agent_id":"${agentId}",` : ""}"printer_alias":"${firstPrinter}","url":"https://tu-sistema.com/documento.pdf"}'`
+        };
+        document.getElementById("doc-code-smart").textContent = agentSnippets[agentDocLang];
 
         const updateCloudPill = (el) => {
             if (state.cloudConnected) {
