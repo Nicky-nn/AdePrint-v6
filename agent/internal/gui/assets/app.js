@@ -892,24 +892,19 @@ async function loadStatus() {
             ? `  AdePrint.init({\n    lanUrl: '${state.lanUrl}',\n    relayUrl: '${cloudBase}',\n    agentId: '${agentId}'\n  });`
             : `  AdePrint.init({\n    lanUrl: '${state.lanUrl}'\n  });`;
 
-        const smartCode = `<!-- 1. Incluí el SDK (el desarrollador NO maneja LAN ni Nube manualmente) -->
-<script src="${sdkSrc}"></script>
-
+        const smartCode = `<script src="${sdkSrc}"></script>
 <script>
-  // 2. Inicializá una sola vez: prioridad LAN siempre${hasCloud ? ', fallback Nube automático' : ' (solo LAN)'}
 ${initLines}
 
-  // 3. Imprimí en 1 línea (PDF por URL, imagen, base64 o texto)
   await AdePrint.print({
     printer: '${firstPrinter}',
     url: 'https://tu-sistema.com/documento.pdf'
   });
 </script>`;
 
-        const hybridCode = `// También podés imprimir texto plano o base64 con la misma función:
-await AdePrint.print({
+        const hybridCode = `await AdePrint.print({
   printer: '${firstPrinter}',
-  payload: 'Comprobante #001\\nGracias por su visita'
+  payload: 'Comprobante #001\\n'
 });`;
         document.getElementById("doc-code-smart").textContent = smartCode;
         document.getElementById("doc-code-hybrid").textContent = hybridCode;

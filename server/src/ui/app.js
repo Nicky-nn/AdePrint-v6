@@ -354,17 +354,13 @@ async function loadLive() {
     const samplePrinter = agents[0]?.printers?.[0]?.alias || 'impresora_1';
     const apiExampleEl = document.getElementById('server-api-example');
     if (apiExampleEl) {
-      apiExampleEl.textContent = `<!-- 1. Incluí el SDK de AdePrint en tu web -->
-<script src="${location.origin}/sdk.js"></script>
-
+      apiExampleEl.textContent = `<script src="${location.origin}/sdk.js"></script>
 <script>
-  // 2. Configurá 1 sola vez (siempre intenta LAN primero; usa nube solo si LAN no responde)
   AdePrint.init({
     lanUrl: '${sampleLan}',
     agentId: '${sampleAgent}'
   });
 
-  // 3. Imprimí con 1 línea (PDF por URL, imagen, base64 o texto)
   await AdePrint.print({
     printer: '${samplePrinter}',
     url: 'https://tu-sistema.com/documento.pdf'
