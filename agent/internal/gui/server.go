@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -263,6 +264,13 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	remoteHost, _, rErr := net.SplitHostPort(r.RemoteAddr)
+	if rErr != nil {
+		remoteHost = r.RemoteAddr
+	}
+	if job.ClientIP == "" {
+		job.ClientIP = remoteHost
+	}
 	if job.Source == "" {
 		if isLoopbackRequest(r) {
 			job.Source = "local"
@@ -385,6 +393,18 @@ func (s *Server) handleUpsertPrinter(w http.ResponseWriter, r *http.Request) {
 		m.PaperWidth = 80
 	}
 	m.AutoCut = true
+	// Enforce max_printers quota from token if configured
+	if maxStr, ok, _ := s.store.GetState(r.Context(), "max_printers"); ok && maxStr != "" {
+		if maxPrn, err := strconv.Atoi(maxStr); err == nil && maxPrn > 0 {
+			if _, exists, _ := s.store.GetPrinterMapping(r.Context(), m.Alias); !exists {
+				if all, err := s.store.ListPrinterMappings(r.Context()); err == nil && len(all) >= maxPrn {
+					writeErr(w, http.StatusForbidden, fmt.Sprintf("límite alcanzado: tu plan permite hasta %d impresora(s)", maxPrn))
+					return
+				}
+			}
+		}
+	}
+
 	m.Enabled = true
 	if err := s.store.UpsertPrinterMapping(r.Context(), m); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -491,6 +511,16 @@ func (s *Server) handleAddStation(w http.ResponseWriter, r *http.Request) {
 	if devType != "pc" && devType != "tablet" && devType != "mobile" {
 		devType = "pc"
 	}
+	// Enforce max_devices quota from token if configured
+	if maxStr, ok, _ := s.store.GetState(r.Context(), "max_devices"); ok && maxStr != "" {
+		if maxDev, err := strconv.Atoi(maxStr); err == nil && maxDev > 0 {
+			if all, err := s.store.ListStations(r.Context()); err == nil && len(all) >= maxDev {
+				writeErr(w, http.StatusForbidden, fmt.Sprintf("límite alcanzado: tu plan permite hasta %d equipo(s)", maxDev))
+				return
+			}
+		}
+	}
+
 	st := store.Station{
 		ID:         fmt.Sprintf("st_%d", time.Now().UnixNano()),
 		Name:       name,

@@ -1,134 +1,404 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AdePrint</title>
-  <link rel="icon" type="image/png" href="/ui/logo.png?v=7" />
-  <link rel="stylesheet" href="/ui/styles.css?v=7" />
-</head>
-<body>
-  <!-- AUTH SCREEN: First-time Owner Setup OR Login -->
-  <div class="auth-wrap hidden" id="auth-screen">
-    <div class="auth-card">
-      <div class="auth-brand">
-        <img src="/ui/logo.png?v=7" alt="AdePrint" class="auth-logo" />
-        <div>
-          <div class="brand-name">AdePrint</div>
-          <div class="brand-sub mono">v6.0 · Superadmin</div>
-        </div>
-      </div>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>AdePrint Server</title>
+        <link rel="icon" type="image/png" href="/ui/logo.png?v=9" />
+        <link rel="stylesheet" href="/ui/styles.css?v=9" />
+    </head>
+    <body>
+        <!-- AUTH SCREEN: First-time Owner Setup OR Login -->
+        <div class="auth-wrap hidden" id="auth-screen">
+            <div class="auth-card">
+                <div class="auth-brand">
+                    <img
+                        src="/ui/logo.png?v=7"
+                        alt="AdePrint"
+                        class="auth-logo"
+                    />
+                    <div>
+                        <div class="brand-name">AdePrint</div>
+                        <div class="brand-sub mono">v6.0 · Superadmin</div>
+                    </div>
+                </div>
 
-      <h1 class="auth-title" id="auth-title">Configurar dueño</h1>
-      <p class="auth-sub" id="auth-sub">Primera vez: creá tu correo y contraseña de dueño. Se guardan cifrados en el servidor.</p>
+                <h1 class="auth-title" id="auth-title">Configurar dueño</h1>
+                <p class="auth-sub" id="auth-sub">
+                    Primera vez: creá tu correo y contraseña de dueño. Se
+                    guardan cifrados en el servidor.
+                </p>
 
-      <form id="auth-form" class="auth-form">
-        <label class="field">
-          <span>Correo electrónico</span>
-          <input type="email" id="auth-email" placeholder="tu@correo.com" autocomplete="email" required />
-        </label>
-        <label class="field">
-          <span>Contraseña</span>
-          <input type="password" id="auth-password" placeholder="Mínimo 6 caracteres" autocomplete="current-password" minlength="6" required />
-        </label>
-        <label class="field hidden" id="confirm-wrap">
-          <span>Confirmar contraseña</span>
-          <input type="password" id="auth-confirm" placeholder="Repetí tu contraseña" autocomplete="new-password" />
-        </label>
-        <div class="auth-err hidden" id="auth-err"></div>
-        <button type="submit" class="btn dark full" id="auth-submit">Guardar y entrar</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- MAIN SUPERADMIN DASHBOARD -->
-  <div class="shell hidden" id="dashboard-screen">
-    <header class="topbar">
-      <div class="brand">
-        <img src="/ui/logo.png?v=7" alt="AdePrint" class="brand-logo" />
-        <div>
-          <div class="brand-name">AdePrint</div>
-          <div class="brand-sub mono">v6.0</div>
-        </div>
-      </div>
-
-      <div class="top-pills">
-        <span class="pill" id="top-agent-pill">
-          <span class="dot" id="top-agent-dot"></span>
-          <span id="top-agent-text">Esperando agentes</span>
-        </span>
-        <span class="pill mono muted-pill" id="top-ram">— MB</span>
-        <span class="pill muted-pill" id="owner-email-pill">—</span>
-        <button type="button" class="btn light sm" id="logout-btn">Salir</button>
-      </div>
-    </header>
-
-    <!-- Live Multi-Agent Flow Hub -->
-    <section class="topology-card">
-      <div class="flow-grid">
-        <!-- Left: Incoming Print Requests -->
-        <div class="flow-box">
-          <div class="box-label">ENTRADA</div>
-          <div class="box-title" id="incoming-title">Listo para recibir</div>
-          <div class="box-meta">Enviá <code>agent_id</code> + <code>printer_alias</code> + PDF, Imagen, URL o Texto</div>
-          <div class="endpoint-box">
-            <span class="mono" id="endpoint-url">POST /print</span>
-            <button type="button" class="btn light sm" id="copy-endpoint-btn">Copiar</button>
-          </div>
+                <form id="auth-form" class="auth-form">
+                    <label class="field">
+                        <span>Correo electrónico</span>
+                        <input
+                            type="email"
+                            id="auth-email"
+                            placeholder="tu@correo.com"
+                            autocomplete="email"
+                            required
+                        />
+                    </label>
+                    <label class="field">
+                        <span>Contraseña</span>
+                        <input
+                            type="password"
+                            id="auth-password"
+                            placeholder="Mínimo 6 caracteres"
+                            autocomplete="current-password"
+                            minlength="6"
+                            required
+                        />
+                    </label>
+                    <label class="field hidden" id="confirm-wrap">
+                        <span>Confirmar contraseña</span>
+                        <input
+                            type="password"
+                            id="auth-confirm"
+                            placeholder="Repetí tu contraseña"
+                            autocomplete="new-password"
+                        />
+                    </label>
+                    <div class="auth-err hidden" id="auth-err"></div>
+                    <button
+                        type="submit"
+                        class="btn dark full"
+                        id="auth-submit"
+                    >
+                        Guardar y entrar
+                    </button>
+                </form>
+            </div>
         </div>
 
-        <!-- Center: AdePrint Server Hub -->
-        <div class="hub-card">
-          <div class="hub-top-pill">
-            <span class="dot" id="hub-dot"></span>
-            <span id="hub-state-text">En espera</span>
-          </div>
-          <div class="hub-logo-wrap">
-            <img src="/ui/logo.png?v=7" alt="AdePrint" class="hub-logo" />
-          </div>
-          <div class="hub-title">AdePrint</div>
-          <div class="hub-sub mono" id="hub-agents-count">0 agentes en línea</div>
+        <!-- MAIN SUPERADMIN DASHBOARD -->
+        <div class="shell hidden" id="dashboard-screen">
+            <header class="topbar">
+                <div class="brand">
+                    <img
+                        src="/ui/logo.png?v=7"
+                        alt="AdePrint"
+                        class="brand-logo"
+                    />
+                    <div>
+                        <div class="brand-name">AdePrint</div>
+                        <div class="brand-sub mono">v6.0</div>
+                    </div>
+                </div>
+
+                <div class="top-pills">
+                    <span class="pill" id="top-agent-pill">
+                        <span class="dot" id="top-agent-dot"></span>
+                        <span id="top-agent-text">Esperando agentes</span>
+                    </span>
+                    <span class="pill mono muted-pill" id="top-ram">— MB</span>
+                    <span class="pill muted-pill" id="owner-email-pill">—</span>
+                    <button type="button" class="btn light sm" id="logout-btn">
+                        Salir
+                    </button>
+                </div>
+            </header>
+
+            <!-- Live Multi-Agent Flow Hub -->
+            <section class="topology-card">
+                <div class="flow-grid">
+                    <!-- Left: Incoming Print Requests -->
+                    <div class="flow-box">
+                        <div class="box-label">ENTRADA</div>
+                        <div class="box-title" id="incoming-title">
+                            Listo para recibir
+                        </div>
+                        <div class="box-meta">
+                            Enviá <code>agent_id</code> +
+                            <code>printer_alias</code> + PDF, Imagen, URL o
+                            Texto
+                        </div>
+                        <div class="endpoint-box">
+                            <span class="mono" id="endpoint-url"
+                                >POST /print</span
+                            >
+                            <button
+                                type="button"
+                                class="btn light sm"
+                                id="copy-endpoint-btn"
+                            >
+                                Copiar
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Center: AdePrint Server Hub -->
+                    <div class="hub-card">
+                        <div class="hub-top-pill">
+                            <span class="dot" id="hub-dot"></span>
+                            <span id="hub-state-text">En espera</span>
+                        </div>
+                        <div class="hub-logo-wrap">
+                            <img
+                                src="/ui/logo.png?v=7"
+                                alt="AdePrint"
+                                class="hub-logo"
+                            />
+                        </div>
+                        <div class="hub-title">AdePrint</div>
+                        <div class="hub-sub mono" id="hub-agents-count">
+                            0 agentes en línea
+                        </div>
+                    </div>
+
+                    <!-- Right: Connected Agents & Printers -->
+                    <div class="flow-box">
+                        <div class="box-head">
+                            <span class="box-label">AGENTES CONECTADOS</span>
+                            <span class="mono muted-sm" id="agents-badge"
+                                >0</span
+                            >
+                        </div>
+                        <div class="agents-list" id="agents-list">
+                            <div class="empty-inline">
+                                Ningún agente conectado
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Client Account & Token Bar (visible only for Client role) -->
+            <section
+                class="card hidden"
+                id="client-account-card"
+                style="margin-bottom: 18px"
+            >
+                <div class="client-bar">
+                    <div>
+                        <div class="box-label">TU CUENTA</div>
+                        <div class="box-title" id="client-name">—</div>
+                        <div class="muted-sm mono" id="client-quotas">—</div>
+                    </div>
+                    <div class="token-cell">
+                        <code class="token-preview" id="client-token-preview"
+                            >—</code
+                        >
+                        <button
+                            type="button"
+                            class="btn dark sm"
+                            id="copy-my-token-btn"
+                        >
+                            Copiar mi token
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Chart & Summary Metrics -->
+            <section class="card" style="margin-bottom: 18px">
+                <div class="card-head">
+                    <div>
+                        <h2>Impresiones (últimas 12 horas)</h2>
+                        <span class="muted-sm"
+                            >Incluye trabajos por Nube y reportados desde tu red
+                            LAN.</span
+                        >
+                    </div>
+                    <div class="kpi-row">
+                        <div class="kpi-item">
+                            <span class="kpi-num mono" id="kpi-printed">0</span
+                            ><span class="kpi-lbl">Impresos</span>
+                        </div>
+                        <div class="kpi-item">
+                            <span class="kpi-num mono" id="kpi-lan">0</span
+                            ><span class="kpi-lbl">LAN</span>
+                        </div>
+                        <div class="kpi-item">
+                            <span class="kpi-num mono" id="kpi-cloud">0</span
+                            ><span class="kpi-lbl">Nube</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="chart-wrap" id="hourly-chart"></div>
+            </section>
+
+            <!-- Users & Signed Tokens (Superadmin only) -->
+            <section
+                class="card hidden"
+                id="users-section"
+                style="margin-bottom: 18px"
+            >
+                <div class="card-head">
+                    <div>
+                        <h2>Usuarios y Tokens</h2>
+                        <span class="muted-sm"
+                            >Cada token lleva firmado el límite de equipos,
+                            impresoras y vigencia.</span
+                        >
+                    </div>
+                    <button
+                        type="button"
+                        class="btn dark sm"
+                        id="open-user-modal-btn"
+                    >
+                        + Crear usuario
+                    </button>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Usuario</th>
+                                <th>Cupos</th>
+                                <th>Estado</th>
+                                <th>Token de conexión</th>
+                                <th class="right">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="users-body">
+                            <tr>
+                                <td colspan="5" class="empty">
+                                    Sin usuarios creados todavía
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Live Activity Table -->
+            <section class="card">
+                <div class="card-head">
+                    <h2>Actividad en vivo</h2>
+                    <span class="mono muted-sm" id="jobs-count"
+                        >0 trabajos</span
+                    >
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Trabajo / ID</th>
+                                <th>Agente</th>
+                                <th>Impresora</th>
+                                <th>Máquina / IP</th>
+                                <th>Vía</th>
+                                <th>Estado</th>
+                            </tr>
+                        </thead>
+                        <tbody id="jobs-body">
+                            <tr>
+                                <td colspan="6" class="empty">
+                                    Sin impresiones recientes
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
         </div>
 
-        <!-- Right: Connected Agents & Printers -->
-        <div class="flow-box">
-          <div class="box-head">
-            <span class="box-label">AGENTES CONECTADOS</span>
-            <span class="mono muted-sm" id="agents-badge">0</span>
-          </div>
-          <div class="agents-list" id="agents-list">
-            <div class="empty-inline">Ningún agente conectado</div>
-          </div>
+        <!-- MODAL: CREAR USUARIO + TOKEN -->
+        <div class="modal-backdrop hidden" id="user-modal">
+            <div
+                class="modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="user-modal-title"
+            >
+                <div class="modal-head">
+                    <div>
+                        <h3 id="user-modal-title">Crear usuario y token</h3>
+                        <p class="modal-sub">
+                            El token generado se pega en AdePrint →
+                            Configuración → Token de conexión.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        class="icon-close"
+                        id="close-user-modal"
+                    >
+                        &times;
+                    </button>
+                </div>
+                <form id="user-form" class="modal-body">
+                    <label class="field">
+                        <span>Nombre / Cuenta</span>
+                        <input
+                            type="text"
+                            id="u-name"
+                            placeholder="Ej. Empresa Norte"
+                            required
+                        />
+                    </label>
+                    <label class="field">
+                        <span>Correo electrónico</span>
+                        <input
+                            type="email"
+                            id="u-email"
+                            placeholder="cliente@empresa.com"
+                            required
+                        />
+                    </label>
+                    <label class="field">
+                        <span>Contraseña</span>
+                        <input
+                            type="password"
+                            id="u-password"
+                            placeholder="Mínimo 6 caracteres"
+                            minlength="6"
+                            required
+                        />
+                    </label>
+                    <div class="field-grid-3">
+                        <label class="field">
+                            <span>Equipos máx.</span>
+                            <input
+                                type="number"
+                                id="u-devices"
+                                min="1"
+                                max="500"
+                                value="3"
+                                required
+                            />
+                        </label>
+                        <label class="field">
+                            <span>Impresoras máx.</span>
+                            <input
+                                type="number"
+                                id="u-printers"
+                                min="1"
+                                max="100"
+                                value="5"
+                                required
+                            />
+                        </label>
+                        <label class="field">
+                            <span>Días (0 = ∞)</span>
+                            <input
+                                type="number"
+                                id="u-days"
+                                min="0"
+                                max="3650"
+                                value="0"
+                            />
+                        </label>
+                    </div>
+                    <div class="modal-foot">
+                        <button
+                            type="button"
+                            class="btn light"
+                            id="cancel-user-modal"
+                        >
+                            Cancelar
+                        </button>
+                        <button type="submit" class="btn dark">
+                            Crear y generar token
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
-      </div>
-    </section>
 
-    <!-- Live Activity Table -->
-    <section class="card">
-      <div class="card-head">
-        <h2>Actividad en vivo</h2>
-        <span class="mono muted-sm" id="jobs-count">0 trabajos</span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Trabajo / ID</th>
-              <th>Agente</th>
-              <th>Impresora</th>
-              <th>Origen</th>
-              <th>Estado</th>
-            </tr>
-          </thead>
-          <tbody id="jobs-body">
-            <tr><td colspan="5" class="empty">Sin impresiones recientes</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </div>
-
-  <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/ui/app.js?v=7"></script>
-</body>
+        <div id="toast" class="toast hidden" role="status"></div>
+        <script src="/ui/app.js?v=9"></script>
+    </body>
 </html>

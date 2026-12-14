@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,15 +19,19 @@ import (
 )
 
 type wsEnvelope struct {
-	Type      string                  `json:"type"`
-	RequestID string                  `json:"request_id,omitempty"`
-	Job       *printer.PrintJob       `json:"job,omitempty"`
-	JobID     string                  `json:"job_id,omitempty"`
-	Status    string                  `json:"status,omitempty"`
-	Error     string                  `json:"error,omitempty"`
-	Printers  []printer.PrinterHealth `json:"printers,omitempty"`
-	LanIP     string                  `json:"lan_ip,omitempty"`
-	LanPort   int                     `json:"lan_port,omitempty"`
+	Type        string                  `json:"type"`
+	RequestID   string                  `json:"request_id,omitempty"`
+	Job         *printer.PrintJob       `json:"job,omitempty"`
+	JobID       string                  `json:"job_id,omitempty"`
+	Status      string                  `json:"status,omitempty"`
+	Error       string                  `json:"error,omitempty"`
+	Printers    []printer.PrinterHealth `json:"printers,omitempty"`
+	LanIP       string                  `json:"lan_ip,omitempty"`
+	LanPort     int                     `json:"lan_port,omitempty"`
+	UserName    string                  `json:"user_name,omitempty"`
+	MaxDevices  int                     `json:"max_devices,omitempty"`
+	MaxPrinters int                     `json:"max_printers,omitempty"`
+	Report      *printer.JobReport      `json:"report,omitempty"`
 }
 
 // Client maintains the optional WebSocket relay tunnel to the central server
@@ -194,6 +199,19 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 		if err := conn.ReadJSON(&env); err != nil {
 			return err
 		}
+		if env.Type == "welcome" {
+			if env.UserName != "" {
+				_ = c.store.SetState(ctx, "owner_name", env.UserName)
+			}
+			if env.MaxDevices > 0 {
+				_ = c.store.SetState(ctx, "max_devices", strconv.Itoa(env.MaxDevices))
+			}
+			if env.MaxPrinters > 0 {
+				_ = c.store.SetState(ctx, "max_printers", strconv.Itoa(env.MaxPrinters))
+			}
+			log.Printf("[cloud-ws] authenticated as %s (max_devices=%d, max_printers=%d)", env.UserName, env.MaxDevices, env.MaxPrinters)
+			continue
+		}
 		if env.Type == "print_job" && env.Job != nil {
 			job := *env.Job
 			if job.Source == "" {
@@ -231,6 +249,13 @@ func (c *Client) SendPrinterStatus(reports []printer.PrinterHealth) error {
 	return c.writeWSJSON(wsEnvelope{
 		Type:     "printer_status",
 		Printers: reports,
+	})
+}
+
+func (c *Client) SendJobReport(rep printer.JobReport) error {
+	return c.writeWSJSON(wsEnvelope{
+		Type:   "job_report",
+		Report: &rep,
 	})
 }
 

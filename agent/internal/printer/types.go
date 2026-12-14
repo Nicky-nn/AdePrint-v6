@@ -11,6 +11,18 @@ type PrintJob struct {
 	Cut          *bool  `json:"cut,omitempty"`
 	OpenDrawer   bool   `json:"open_drawer,omitempty"`
 	Source       string `json:"source,omitempty"`
+	ClientIP     string `json:"client_ip,omitempty"`
+}
+
+type JobReport struct {
+	JobID        string `json:"job_id"`
+	PrinterAlias string `json:"printer_alias"`
+	Source       string `json:"source"`
+	ClientIP     string `json:"client_ip,omitempty"`
+	Channel      string `json:"channel"` // lan | local | cloud
+	Status       string `json:"status"`
+	Error        string `json:"error,omitempty"`
+	PrintedAt    int64  `json:"printed_at"`
 }
 
 func BoolPtr(v bool) *bool {

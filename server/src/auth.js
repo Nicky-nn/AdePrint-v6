@@ -132,9 +132,12 @@ export class OwnerAuth {
     return { email: this.owner.email, cookie: this.createSessionCookie(this.owner.email) };
   }
 
-  createSessionCookie(email, isSecure = false) {
+  createSessionCookie(subject, isSecure = false) {
     const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
-    const payload = Buffer.from(JSON.stringify({ email, exp }), 'utf8').toString('base64url');
+    const data = typeof subject === 'string'
+      ? { role: 'owner', email: subject, exp }
+      : { role: subject.role || 'owner', uid: subject.uid || '', email: subject.email, name: subject.name || '', exp };
+    const payload = Buffer.from(JSON.stringify(data), 'utf8').toString('base64url');
     const sig = crypto
       .createHmac('sha256', this.owner.session_secret)
       .update(payload)
@@ -183,8 +186,12 @@ export class OwnerAuth {
     try {
       const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
       if (!parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
+      if (parsed.role === 'user') {
+        if (!parsed.uid || !parsed.email) return null;
+        return { role: 'user', uid: parsed.uid, email: parsed.email, name: parsed.name || '' };
+      }
       if (parsed.email !== this.owner.email) return null;
-      return { email: parsed.email };
+      return { role: 'owner', uid: 'owner', email: parsed.email, name: 'Superadmin' };
     } catch {
       return null;
     }

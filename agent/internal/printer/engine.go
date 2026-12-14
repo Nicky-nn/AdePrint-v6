@@ -12,6 +12,7 @@ import (
 
 type LicenseGuardFunc func(ctx context.Context) error
 type HealthChangeFunc func(reports []PrinterHealth)
+type JobDoneFunc func(report JobReport)
 
 type queuedJob struct {
 	ctx    context.Context
@@ -23,6 +24,7 @@ type Engine struct {
 	store       *store.Store
 	guard       LicenseGuardFunc
 	onHealth    HealthChangeFunc
+	onJobDone   JobDoneFunc
 	nowFn       func() time.Time
 
 	mu      sync.Mutex
@@ -45,6 +47,10 @@ func (e *Engine) SetNowFunc(fn func() time.Time) {
 	if fn != nil {
 		e.nowFn = fn
 	}
+}
+
+func (e *Engine) SetOnJobDone(fn JobDoneFunc) {
+	e.onJobDone = fn
 }
 
 func (e *Engine) Close() {
@@ -202,11 +208,36 @@ func (e *Engine) executeJob(ctx context.Context, alias string, job PrintJob) Pri
 
 	if err != nil {
 		_ = e.store.MarkJobResult(context.Background(), job.JobID, "failed", err.Error())
+		e.emitJobDone(alias, job, "error", err.Error())
 		return PrintResult{JobID: job.JobID, Status: "error", Error: err.Error()}
 	}
 
 	_ = e.store.MarkJobResult(context.Background(), job.JobID, "printed", "")
+	e.emitJobDone(alias, job, "printed", "")
 	return PrintResult{JobID: job.JobID, Status: "printed"}
+}
+
+func (e *Engine) emitJobDone(alias string, job PrintJob, status, errMsg string) {
+	if e.onJobDone == nil {
+		return
+	}
+	ch := "lan"
+	if job.Source == "cloud" || job.Source == "superadmin" {
+		ch = "cloud"
+	} else if job.Source == "local" || job.Source == "gui_test" {
+		ch = "local"
+	}
+	rep := JobReport{
+		JobID:        job.JobID,
+		PrinterAlias: alias,
+		Source:       job.Source,
+		ClientIP:     job.ClientIP,
+		Channel:      ch,
+		Status:       status,
+		Error:        errMsg,
+		PrintedAt:    e.nowFn().Unix(),
+	}
+	go e.onJobDone(rep)
 }
 
 // ProbeAllPrinters checks physical availability of all configured mappings.

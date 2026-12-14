@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { OwnerAuth } from './auth.js';
+import { UserStore } from './users.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(__dirname, 'ui');
@@ -16,7 +17,42 @@ const STATIC_FILES = {
   '/ui/logo.png': { type: 'image/png', body: fs.readFileSync(path.join(UI_DIR, 'logo.png')) },
 };
 
-const MAX_RECENT_JOBS = 50;
+const MAX_RECENT_JOBS = 200;
+
+function extractClientIP(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (fwd) return String(fwd).split(',')[0].trim();
+  return String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
+function buildHourlyStats(jobs) {
+  const now = new Date();
+  const buckets = [];
+  const byKey = new Map();
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(now.getTime() - i * 3600 * 1000);
+    const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+    const label = `${String(d.getHours()).padStart(2, '0')}h`;
+    const item = { label, count: 0 };
+    buckets.push(item);
+    byKey.set(key, item);
+  }
+  let printed = 0;
+  let lan = 0;
+  let cloud = 0;
+  for (const j of jobs) {
+    if (j.status === 'printed') printed++;
+    if (j.channel === 'lan' || j.channel === 'local') lan++;
+    else cloud++;
+    if (j.updated_at) {
+      const d = new Date(j.updated_at * 1000);
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+      const b = byKey.get(key);
+      if (b) b.count++;
+    }
+  }
+  return { hourly: buckets, printed, lan, cloud };
+}
 
 function randomId(prefix) {
   return `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
@@ -31,7 +67,7 @@ function setCORS(req, res) {
   } else {
     res.setHeader('Access-Control-Allow-Origin', '*');
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-Device-Token, X-Agent-ID, X-Station-ID, X-Device-ID');
 }
 
@@ -86,6 +122,7 @@ export function createServer(customOpts = {}) {
   };
 
   const auth = new OwnerAuth(opts.dataDir);
+  const users = new UserStore(opts.dataDir, auth.masterKey);
 
   // Multi-agent Map: agentId -> { id, socket, lastPongAt, connectedAt, lanIP, lanPort, printers, pending: Map, waitQueue: [] }
   const agents = new Map();
@@ -175,9 +212,12 @@ export function createServer(customOpts = {}) {
 
     recordJob({
       job_id: job.job_id,
+      user_id: ag.user?.id || '',
       agent_id: ag.id,
       printer_alias: job.printer_alias || '(predeterminada)',
       source: job.source || 'web',
+      client_ip: job.client_ip || '',
+      channel: 'cloud',
       status: 'sending',
       detail: job.url ? 'URL' : 'Trabajo',
       updated_at: Math.floor(Date.now() / 1000),
@@ -216,9 +256,12 @@ export function createServer(customOpts = {}) {
       } else {
         recordJob({
           job_id: job.job_id,
+          user_id: ag.user?.id || '',
           agent_id: ag.id,
           printer_alias: job.printer_alias || '(predeterminada)',
           source: job.source || 'web',
+          client_ip: job.client_ip || '',
+          channel: 'cloud',
           status: 'queued',
           detail: `En cola (#${ag.waitQueue.length + 1})`,
           updated_at: Math.floor(Date.now() / 1000),
@@ -235,12 +278,26 @@ export function createServer(customOpts = {}) {
     const agentId = String(
       urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || 'default'
     ).trim() || 'default';
+    const rawToken = String(
+      req.headers['x-api-key'] || urlObj.searchParams.get('token') || urlObj.searchParams.get('api_key') || ''
+    ).trim();
+
+    let verifiedUser = null;
+    if (rawToken) {
+      const verified = users.verifyToken(rawToken);
+      if (!verified) {
+        socket.close(4001, 'token inválido, vencido o suspendido');
+        return;
+      }
+      verifiedUser = verified.user;
+    }
 
     const existing = agents.get(agentId);
     if (existing) teardownAgent(existing);
 
     const ag = {
       id: agentId,
+      user: verifiedUser,
       socket,
       lastPongAt: Date.now(),
       connectedAt: Math.floor(Date.now() / 1000),
@@ -251,6 +308,21 @@ export function createServer(customOpts = {}) {
       waitQueue: [],
     };
     agents.set(agentId, ag);
+
+    if (verifiedUser) {
+      try {
+        socket.send(JSON.stringify({
+          type: 'welcome',
+          user_id: verifiedUser.id,
+          user_name: verifiedUser.name,
+          user_email: verifiedUser.email,
+          max_devices: verifiedUser.max_devices,
+          max_printers: verifiedUser.max_printers,
+        }));
+      } catch {
+        // ignore
+      }
+    }
 
     socket.on('pong', () => {
       ag.lastPongAt = Date.now();
@@ -307,6 +379,23 @@ export function createServer(customOpts = {}) {
       if (env.type === 'lan_info' && env.lan_ip) {
         ag.lanIP = String(env.lan_ip);
         ag.lanPort = Number(env.lan_port || 7777);
+        return;
+      }
+
+      if (env.type === 'job_report' && env.report && env.report.job_id) {
+        const rep = env.report;
+        recordJob({
+          job_id: String(rep.job_id),
+          user_id: ag.user?.id || '',
+          agent_id: ag.id,
+          printer_alias: String(rep.printer_alias || ''),
+          source: String(rep.source || rep.channel || 'lan'),
+          client_ip: String(rep.client_ip || ''),
+          channel: String(rep.channel || 'lan'),
+          status: String(rep.status || 'printed'),
+          detail: String(rep.error || 'OK'),
+          updated_at: Number(rep.printed_at || Math.floor(Date.now() / 1000)),
+        });
       }
     });
 
@@ -358,7 +447,9 @@ export function createServer(customOpts = {}) {
       sendJSON(res, 200, {
         configured: auth.isConfigured(),
         authenticated: Boolean(session),
+        role: session ? session.role : '',
         email: session ? session.email : '',
+        name: session ? session.name : '',
       });
       return;
     }
@@ -368,8 +459,8 @@ export function createServer(customOpts = {}) {
       try {
         const body = await readJSONBody(req, 16 * 1024);
         const { email } = auth.setupOwner(body.email, body.password);
-        const cookie = auth.createSessionCookie(email, isHTTPSRequest(req));
-        sendJSON(res, 201, { status: 'configured', email }, { 'Set-Cookie': cookie });
+        const cookie = auth.createSessionCookie({ role: 'owner', email, name: 'Superadmin' }, isHTTPSRequest(req));
+        sendJSON(res, 201, { status: 'configured', role: 'owner', email, name: 'Superadmin' }, { 'Set-Cookie': cookie });
       } catch (err) {
         const code = err.message.includes('ya está configurado') ? 409 : 400;
         sendJSON(res, code, { error: err.message });
@@ -377,19 +468,25 @@ export function createServer(customOpts = {}) {
       return;
     }
 
-    // Superadmin Owner login
+    // Login for BOTH Superadmin (owner) and Clients (user)
     if (req.method === 'POST' && pathname === '/api/auth/login') {
       try {
         const body = await readJSONBody(req, 16 * 1024);
-        const result = auth.verifyLogin(body.email, body.password);
-        if (!result) {
-          sendJSON(res, 401, { error: 'correo o contraseña incorrectos' });
+        const ownerRes = auth.verifyLogin(body.email, body.password);
+        if (ownerRes) {
+          const cookie = auth.createSessionCookie({ role: 'owner', email: ownerRes.email, name: 'Superadmin' }, isHTTPSRequest(req));
+          sendJSON(res, 200, { status: 'ok', role: 'owner', email: ownerRes.email, name: 'Superadmin' }, { 'Set-Cookie': cookie });
           return;
         }
-        const cookie = auth.createSessionCookie(result.email, isHTTPSRequest(req));
-        sendJSON(res, 200, { status: 'ok', email: result.email }, { 'Set-Cookie': cookie });
+        const userRes = users.verifyUserLogin(body.email, body.password);
+        if (userRes) {
+          const cookie = auth.createSessionCookie({ role: 'user', uid: userRes.id, email: userRes.email, name: userRes.name }, isHTTPSRequest(req));
+          sendJSON(res, 200, { status: 'ok', role: 'user', email: userRes.email, name: userRes.name }, { 'Set-Cookie': cookie });
+          return;
+        }
+        sendJSON(res, 401, { error: 'correo o contraseña incorrectos' });
       } catch (err) {
-        sendJSON(res, 400, { error: err.message });
+        sendJSON(res, 403, { error: err.message });
       }
       return;
     }
@@ -412,16 +509,21 @@ export function createServer(customOpts = {}) {
       return;
     }
 
-    // Protected Superadmin live dashboard state
+    // Protected live dashboard state (scoped to Superadmin OR isolated Client)
     if (req.method === 'GET' && pathname === '/api/live') {
       const session = auth.verifyRequest(req);
       if (!session) {
-        sendJSON(res, 401, { error: 'iniciá sesión como dueño' });
+        sendJSON(res, 401, { error: 'iniciá sesión' });
         return;
       }
+      const isOwner = session.role === 'owner';
       const mem = process.memoryUsage();
-      const liveList = onlineAgents().map((ag) => ({
+      const visibleAgents = onlineAgents().filter((ag) => isOwner || (ag.user && ag.user.id === session.uid));
+      const liveList = visibleAgents.map((ag) => ({
         agent_id: ag.id,
+        user_name: ag.user?.name || '',
+        user_email: ag.user?.email || '',
+        max_devices: ag.user?.max_devices || 0,
         lan_ip: ag.lanIP,
         lan_url: ag.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
         printers: ag.printers,
@@ -429,26 +531,105 @@ export function createServer(customOpts = {}) {
         queued_count: ag.waitQueue.length,
         connected_at: ag.connectedAt,
       }));
+      const visibleJobs = isOwner ? recentJobs : recentJobs.filter((j) => j.user_id === session.uid);
+      const stats = buildHourlyStats(visibleJobs);
       const totalSending = liveList.reduce((acc, a) => acc + a.sending_count, 0);
       const totalQueued = liveList.reduce((acc, a) => acc + a.queued_count, 0);
 
       sendJSON(res, 200, {
+        role: session.role,
         owner_email: session.email,
+        user_name: session.name || '',
+        me: isOwner ? null : users.getUserById(session.uid),
         agents_online: liveList.length,
         agents: liveList,
+        users: isOwner ? users.listUsers() : [],
         sending_count: totalSending,
         queued_count: totalQueued,
-        recent_jobs: recentJobs,
+        recent_jobs: visibleJobs.slice(0, 60),
+        stats,
         rss_mb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
         uptime_s: Math.floor(process.uptime()),
       });
       return;
     }
 
-    // Protected Superadmin quick test print
+    // Protected Superadmin-only User & Token Management
+    if (req.method === 'GET' && pathname === '/api/users') {
+      const session = auth.verifyRequest(req);
+      if (!session || session.role !== 'owner') {
+        sendJSON(res, session ? 403 : 401, { error: 'solo superadmin' });
+        return;
+      }
+      sendJSON(res, 200, { users: users.listUsers() });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/users') {
+      const session = auth.verifyRequest(req);
+      if (!session || session.role !== 'owner') {
+        sendJSON(res, session ? 403 : 401, { error: 'solo superadmin' });
+        return;
+      }
+      try {
+        const body = await readJSONBody(req, 32 * 1024);
+        const created = users.createUser(body);
+        sendJSON(res, 201, created);
+      } catch (err) {
+        sendJSON(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    if (pathname.startsWith('/api/users/')) {
+      const session = auth.verifyRequest(req);
+      if (!session || session.role !== 'owner') {
+        sendJSON(res, session ? 403 : 401, { error: 'solo superadmin' });
+        return;
+      }
+      const parts = pathname.split('/').filter(Boolean); // ['api', 'users', '<id>', '<action?>']
+      const userId = parts[2];
+      const action = parts[3] || '';
+
+      const disconnectUserAgents = (uid) => {
+        for (const ag of agents.values()) {
+          if (ag.user && ag.user.id === uid) {
+            teardownAgent(ag);
+          }
+        }
+      };
+
+      try {
+        if (req.method === 'POST' && action === 'toggle') {
+          const body = await readJSONBody(req, 8 * 1024);
+          const updated = users.toggleUser(userId, body.active);
+          if (!updated.active) disconnectUserAgents(userId);
+          sendJSON(res, 200, updated);
+          return;
+        }
+        if (req.method === 'POST' && action === 'regenerate-token') {
+          const updated = users.regenerateToken(userId);
+          disconnectUserAgents(userId);
+          sendJSON(res, 200, updated);
+          return;
+        }
+        if (req.method === 'DELETE' && !action) {
+          users.deleteUser(userId);
+          disconnectUserAgents(userId);
+          sendJSON(res, 200, { deleted: userId });
+          return;
+        }
+      } catch (err) {
+        sendJSON(res, 404, { error: err.message });
+        return;
+      }
+    }
+
+    // Protected quick test print (Owner: any agent | Client: only their own agents)
     if (req.method === 'POST' && pathname === '/api/test-print') {
-      if (!auth.verifyRequest(req)) {
-        sendJSON(res, 401, { error: 'iniciá sesión como dueño' });
+      const session = auth.verifyRequest(req);
+      if (!session) {
+        sendJSON(res, 401, { error: 'iniciá sesión' });
         return;
       }
       let body = {};
@@ -459,13 +640,18 @@ export function createServer(customOpts = {}) {
       }
       try {
         const ag = resolveTargetAgent(body.agent_id);
+        if (session.role !== 'owner' && (!ag.user || ag.user.id !== session.uid)) {
+          sendJSON(res, 403, { error: 'este agente no pertenece a tu cuenta' });
+          return;
+        }
         const job = {
           job_id: randomId('test'),
           printer_alias: String(body.printer_alias || '').trim(),
           format: 'escpos_text',
           payload: `==============================\n      ADEPRINT v6.0 CLOUD\n==============================\nAgente: ${ag.id}\nFecha:  ${new Date().toISOString()}\nEstado: OK\n==============================\n`,
           cut: true,
-          source: 'superadmin',
+          source: session.role === 'owner' ? 'superadmin' : session.name || session.email,
+          client_ip: extractClientIP(req),
         };
         const ack = await dispatchPrint(ag, job);
         sendJSON(res, 200, ack);
@@ -539,11 +725,13 @@ export function createServer(customOpts = {}) {
         return;
       }
 
+      const clientIP = extractClientIP(req);
       const job = {
         ...body,
         job_id: body.job_id || randomId('job'),
         printer_alias: body.printer_alias || '',
-        source: body.source || req.headers['x-forwarded-for']?.split(',')[0]?.trim() || 'web',
+        source: body.source || clientIP || 'web',
+        client_ip: body.client_ip || clientIP,
       };
 
       try {

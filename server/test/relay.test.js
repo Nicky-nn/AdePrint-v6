@@ -126,6 +126,85 @@ test('AdePrint server: encrypted Superadmin onboarding/login + multi-agent routi
     assert.equal(gotB.length, 15);
     assert.equal(gotA.length, 1);
 
+    // 4. Superadmin creates a User with signed token (max_devices=2, max_printers=3)
+    const uRes = await fetch(`${addr}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        name: 'Cliente Norte',
+        email: 'norte@cliente.com',
+        password: 'clave-user-123',
+        max_devices: 2,
+        max_printers: 3,
+      }),
+    });
+    assert.equal(uRes.status, 201);
+    const createdUser = await uRes.json();
+    assert.ok(createdUser.token.startsWith('adp.'));
+
+    // Verify users.enc is encrypted (no plaintext password)
+    const usersEnc = fs.readFileSync(path.join(tmpDir, 'users.enc'), 'utf8');
+    assert.equal(usersEnc.includes('clave-user-123'), false);
+
+    // Agent connecting with valid user token receives welcome frame with limits
+    const wsTok = new WebSocket(`${wsBase}/ws?agent_id=ag_cliente_1&token=${encodeURIComponent(createdUser.token)}`);
+    const welcome = await new Promise((res, rej) => {
+      wsTok.addEventListener('message', (evt) => res(JSON.parse(String(evt.data))), { once: true });
+      wsTok.addEventListener('error', rej, { once: true });
+    });
+    assert.equal(welcome.type, 'welcome');
+    assert.equal(welcome.user_name, 'Cliente Norte');
+    assert.equal(welcome.max_devices, 2);
+    assert.equal(welcome.max_printers, 3);
+
+    // Agent connecting with bogus token is rejected (close code 4001)
+    const wsBad = new WebSocket(`${wsBase}/ws?agent_id=ag_bad&token=adp.fake.sig`);
+    const badCloseCode = await new Promise((res) => {
+      wsBad.addEventListener('close', (evt) => res(evt.code), { once: true });
+    });
+    assert.equal(badCloseCode, 4001);
+
+    // Agent reports a LAN print with client_ip
+    wsTok.send(JSON.stringify({
+      type: 'job_report',
+      report: {
+        job_id: 'lan-777',
+        printer_alias: 'impresora_1',
+        source: 'PC Oficina 2',
+        client_ip: '192.168.100.55',
+        channel: 'lan',
+        status: 'printed',
+        printed_at: Math.floor(Date.now() / 1000),
+      },
+    }));
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 5. Client logs in with their own email & password
+    const clientLogin = await fetch(`${addr}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'norte@cliente.com', password: 'clave-user-123' }),
+    });
+    assert.equal(clientLogin.status, 200);
+    const clientCookie = clientLogin.headers.get('set-cookie').split(';')[0];
+    const clientData = await clientLogin.json();
+    assert.equal(clientData.role, 'user');
+
+    // Client CANNOT access Superadmin /api/users (403)
+    const forbidUsers = await fetch(`${addr}/api/users`, { headers: { Cookie: clientCookie } });
+    assert.equal(forbidUsers.status, 403);
+
+    // Client /api/live sees ONLY their own agent and their own LAN print with IP
+    const clientLive = await (await fetch(`${addr}/api/live`, { headers: { Cookie: clientCookie } })).json();
+    assert.equal(clientLive.role, 'user');
+    assert.equal(clientLive.agents_online, 1);
+    assert.equal(clientLive.agents[0].agent_id, 'ag_cliente_1');
+    assert.equal(clientLive.recent_jobs.length, 1);
+    assert.equal(clientLive.recent_jobs[0].client_ip, '192.168.100.55');
+    assert.equal(clientLive.recent_jobs[0].channel, 'lan');
+    assert.equal(clientLive.stats.lan, 1);
+
+    wsTok.close();
     wsA.close();
     wsB.close();
   } finally {

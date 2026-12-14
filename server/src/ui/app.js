@@ -3,6 +3,7 @@ document.getElementById('endpoint-url').textContent = endpointUrl;
 
 let authMode = 'login'; // 'setup' | 'login'
 let pollTimer = null;
+let myToken = '';
 
 function showToast(text, isErr = false) {
   const el = document.getElementById('toast');
@@ -31,7 +32,7 @@ function showAuthScreen(mode) {
     document.getElementById('auth-confirm').required = true;
   } else {
     document.getElementById('auth-title').textContent = 'Iniciar sesión';
-    document.getElementById('auth-sub').textContent = 'Ingresá con tu cuenta de dueño de AdePrint.';
+    document.getElementById('auth-sub').textContent = 'Ingresá con tu correo y contraseña de AdePrint.';
     document.getElementById('auth-submit').textContent = 'Entrar';
     confirmWrap.classList.add('hidden');
     document.getElementById('auth-confirm').required = false;
@@ -115,6 +116,105 @@ document.getElementById('copy-endpoint-btn').addEventListener('click', async () 
   }
 });
 
+document.getElementById('copy-my-token-btn').addEventListener('click', async () => {
+  if (!myToken) return;
+  try {
+    await navigator.clipboard.writeText(myToken);
+    showToast('Tu token fue copiado');
+  } catch {
+    showToast('No se pudo copiar');
+  }
+});
+
+// User Creation Modal
+const userModal = document.getElementById('user-modal');
+function openUserModal() {
+  document.getElementById('user-form').reset();
+  userModal.classList.remove('hidden');
+  setTimeout(() => document.getElementById('u-name').focus(), 40);
+}
+function closeUserModal() {
+  userModal.classList.add('hidden');
+}
+document.getElementById('open-user-modal-btn').addEventListener('click', openUserModal);
+document.getElementById('close-user-modal').addEventListener('click', closeUserModal);
+document.getElementById('cancel-user-modal').addEventListener('click', closeUserModal);
+userModal.addEventListener('click', (e) => { if (e.target === userModal) closeUserModal(); });
+
+document.getElementById('user-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await fetch('/api/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: document.getElementById('u-name').value.trim(),
+        email: document.getElementById('u-email').value.trim(),
+        password: document.getElementById('u-password').value,
+        max_devices: Number(document.getElementById('u-devices').value) || 3,
+        max_printers: Number(document.getElementById('u-printers').value) || 5,
+        valid_days: Number(document.getElementById('u-days').value) || 0,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error');
+    closeUserModal();
+    try { await navigator.clipboard.writeText(data.token); } catch {}
+    showToast(`Usuario "${data.name}" creado (token copiado)`);
+    loadLive();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+window.copyUserToken = async (tok) => {
+  try {
+    await navigator.clipboard.writeText(tok);
+    showToast('Token copiado al portapapeles');
+  } catch {
+    showToast('No se pudo copiar');
+  }
+};
+
+window.toggleUser = async (id, nextActive) => {
+  try {
+    const res = await fetch(`/api/users/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: nextActive }),
+    });
+    if (!res.ok) throw new Error('Error al actualizar estado');
+    showToast(nextActive ? 'Usuario reactivado' : 'Usuario suspendido');
+    loadLive();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+};
+
+window.regenUserToken = async (id) => {
+  try {
+    const res = await fetch(`/api/users/${encodeURIComponent(id)}/regenerate-token`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error');
+    try { await navigator.clipboard.writeText(data.token); } catch {}
+    showToast('Token regenerado y copiado');
+    loadLive();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+};
+
+window.deleteUser = async (id) => {
+  try {
+    const res = await fetch(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Error al eliminar');
+    showToast('Usuario eliminado');
+    loadLive();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+};
+
 window.copyAgentId = async (id) => {
   try {
     await navigator.clipboard.writeText(id);
@@ -171,8 +271,40 @@ async function loadLive() {
     }
     const data = await res.json();
 
+    const isOwner = data.role === 'owner';
+    document.getElementById('top-ram').classList.toggle('hidden', !isOwner);
     document.getElementById('top-ram').textContent = `${data.rss_mb} MB`;
-    if (data.owner_email) document.getElementById('owner-email-pill').textContent = data.owner_email;
+    document.getElementById('users-section').classList.toggle('hidden', !isOwner);
+    document.getElementById('client-account-card').classList.toggle('hidden', isOwner);
+
+    if (data.owner_email) {
+      document.getElementById('owner-email-pill').textContent = isOwner ? data.owner_email : `${data.user_name || data.owner_email}`;
+    }
+
+    if (!isOwner && data.me) {
+      myToken = data.me.token || '';
+      document.getElementById('client-name').textContent = `${data.me.name} (${data.me.email})`;
+      document.getElementById('client-quotas').textContent = `Plan: hasta ${data.me.max_devices} equipos · ${data.me.max_printers} impresoras`;
+      document.getElementById('client-token-preview').textContent = myToken;
+    }
+
+    // Render 12h Chart & KPIs
+    const stats = data.stats || { hourly: [], printed: 0, lan: 0, cloud: 0 };
+    document.getElementById('kpi-printed').textContent = String(stats.printed || 0);
+    document.getElementById('kpi-lan').textContent = String(stats.lan || 0);
+    document.getElementById('kpi-cloud').textContent = String(stats.cloud || 0);
+    const hourly = stats.hourly || [];
+    const maxCount = Math.max(1, ...hourly.map((h) => h.count));
+    document.getElementById('hourly-chart').innerHTML = hourly.map((h) => {
+      const pct = h.count > 0 ? Math.max(8, Math.round((h.count / maxCount) * 100)) : 0;
+      return `
+        <div class="bar-col" title="${h.label}: ${h.count} impresiones">
+          <span class="bar-val">${h.count > 0 ? h.count : ''}</span>
+          <div class="bar-track"><div class="bar-fill" style="height:${pct}%"></div></div>
+          <span class="bar-lbl">${escapeHtml(h.label)}</span>
+        </div>
+      `;
+    }).join('');
 
     const topPill = document.getElementById('top-agent-pill');
     const topDot = document.getElementById('top-agent-dot');
@@ -217,12 +349,14 @@ async function loadLive() {
         const printersHTML = (ag.printers || []).length
           ? ag.printers.map((p) => `<span class="printer-chip"><span class="dot ${dotClass(p.status)}"></span>${escapeHtml(p.alias)}</span>`).join('')
           : '<span class="muted-sm">Sin impresoras reportadas</span>';
+        const ownerTag = ag.user_name ? `<span class="muted-sm">· ${escapeHtml(ag.user_name)}</span>` : '';
         return `
           <div class="agent-card">
             <div class="agent-top">
               <button type="button" class="agent-id-btn" title="Copiar agent_id" onclick="copyAgentId('${escapeAttr(ag.agent_id)}')">
                 <span class="dot ok"></span>
                 <span>${escapeHtml(ag.agent_id)}</span>
+                ${ownerTag}
               </button>
               <button type="button" class="btn dark sm" onclick="testAgentPrint('${escapeAttr(ag.agent_id)}')">Probar</button>
             </div>
@@ -232,21 +366,67 @@ async function loadLive() {
       }).join('');
     }
 
+    // Render Users & Tokens table
+    const users = data.users || [];
+    const usersBody = document.getElementById('users-body');
+    if (!users.length) {
+      usersBody.innerHTML = '<tr><td colspan="5" class="empty">Sin usuarios creados todavía</td></tr>';
+    } else {
+      usersBody.innerHTML = users.map((u) => {
+        const expText = u.expires_at ? ` · vence ${new Date(u.expires_at * 1000).toLocaleDateString()}` : '';
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(u.name)}</strong><br />
+              <span class="muted-sm mono">${escapeHtml(u.email)}</span>
+            </td>
+            <td class="mono muted-sm">${u.max_devices} eq · ${u.max_printers} imp${escapeHtml(expText)}</td>
+            <td>
+              <span class="status-inline">
+                <span class="dot ${u.active ? 'ok' : 'err'}"></span>
+                ${u.active ? 'Activo' : 'Suspendido'}
+              </span>
+            </td>
+            <td>
+              <div class="token-cell">
+                <code class="token-preview" title="${escapeAttr(u.token)}">${escapeHtml(u.token)}</code>
+                <button type="button" class="btn light sm" onclick="copyUserToken('${escapeAttr(u.token)}')">Copiar</button>
+              </div>
+            </td>
+            <td class="right">
+              <div class="row-actions">
+                <button type="button" class="btn light sm" onclick="regenUserToken('${escapeAttr(u.id)}')" title="Regenerar token">Nuevo token</button>
+                <button type="button" class="btn light sm" onclick="toggleUser('${escapeAttr(u.id)}', ${!u.active})">${u.active ? 'Suspender' : 'Activar'}</button>
+                <button type="button" class="btn light sm danger" onclick="deleteUser('${escapeAttr(u.id)}')">Eliminar</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
     const jobs = data.recent_jobs || [];
     document.getElementById('jobs-count').textContent = `${jobs.length} trabajos`;
     const tbody = document.getElementById('jobs-body');
     if (!jobs.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty">Sin impresiones recientes</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty">Sin impresiones recientes</td></tr>';
     } else {
-      tbody.innerHTML = jobs.map((j) => `
-        <tr>
-          <td class="mono">${escapeHtml(j.job_id)}</td>
-          <td class="mono muted-sm">${escapeHtml(j.agent_id || '—')}</td>
-          <td><strong>${escapeHtml(j.printer_alias)}</strong></td>
-          <td class="mono muted-sm">${escapeHtml(j.source)}</td>
-          <td><span class="status-inline"><span class="dot ${dotClass(j.status)}"></span>${statusLabel(j.status)}</span></td>
-        </tr>
-      `).join('');
+      tbody.innerHTML = jobs.map((j) => {
+        const isLan = j.channel === 'lan' || j.channel === 'local';
+        const machineInfo = j.client_ip && j.client_ip !== j.source
+          ? `${j.source} · ${j.client_ip}`
+          : (j.client_ip || j.source || '—');
+        return `
+          <tr>
+            <td class="mono">${escapeHtml(j.job_id)}</td>
+            <td class="mono muted-sm">${escapeHtml(j.agent_id || '—')}</td>
+            <td><strong>${escapeHtml(j.printer_alias)}</strong></td>
+            <td class="mono muted-sm">${escapeHtml(machineInfo)}</td>
+            <td><span class="via-pill ${isLan ? 'lan' : ''}">${isLan ? 'LAN' : 'NUBE'}</span></td>
+            <td><span class="status-inline"><span class="dot ${dotClass(j.status)}"></span>${statusLabel(j.status)}</span></td>
+          </tr>
+        `;
+      }).join('');
     }
   } catch (err) {
     console.error(err);

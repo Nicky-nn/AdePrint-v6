@@ -65,6 +65,12 @@ func (a *agentRunner) Start(ctx context.Context) error {
 
 	engine := printer.NewEngine(st, nil, onHealth)
 	cloudCli = cloud.NewClient(st, engine, a.cfg.Port)
+	engine.SetOnJobDone(func(rep printer.JobReport) {
+		// Report local/LAN prints to the server in background so client dashboards see full history & IP
+		if rep.Channel != "cloud" && cloudCli != nil && cloudCli.IsConnected() {
+			_ = cloudCli.SendJobReport(rep)
+		}
+	})
 	scanner := discovery.NewScanner()
 
 	a.mu.Lock()
