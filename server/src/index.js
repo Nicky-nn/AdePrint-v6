@@ -462,7 +462,7 @@ export function createServer(customOpts = {}) {
         const cookie = auth.createSessionCookie({ role: 'owner', email, name: 'Superadmin' }, isHTTPSRequest(req));
         sendJSON(res, 201, { status: 'configured', role: 'owner', email, name: 'Superadmin' }, { 'Set-Cookie': cookie });
       } catch (err) {
-        const code = err.message.includes('ya está configurado') ? 409 : 400;
+        const code = err.message.includes('ya está configurad') ? 409 : 400;
         sendJSON(res, code, { error: err.message });
       }
       return;

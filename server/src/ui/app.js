@@ -25,14 +25,14 @@ function showAuthScreen(mode) {
 
   const confirmWrap = document.getElementById('confirm-wrap');
   if (mode === 'setup') {
-    document.getElementById('auth-title').textContent = 'Configurar cuenta de dueño';
-    document.getElementById('auth-sub').textContent = 'Primera vez: ingresá tu correo y contraseña de Superadmin. Se guardan cifrados en el servidor.';
-    document.getElementById('auth-submit').textContent = 'Crear dueño y entrar';
+    document.getElementById('auth-title').textContent = 'Configuración inicial';
+    document.getElementById('auth-sub').textContent = 'Creá la cuenta principal de administración.';
+    document.getElementById('auth-submit').textContent = 'Continuar';
     confirmWrap.classList.remove('hidden');
     document.getElementById('auth-confirm').required = true;
   } else {
     document.getElementById('auth-title').textContent = 'Iniciar sesión';
-    document.getElementById('auth-sub').textContent = 'Ingresá con tu correo y contraseña de AdePrint.';
+    document.getElementById('auth-sub').textContent = 'Ingresá tu correo y contraseña.';
     document.getElementById('auth-submit').textContent = 'Entrar';
     confirmWrap.classList.add('hidden');
     document.getElementById('auth-confirm').required = false;
@@ -94,7 +94,7 @@ document.getElementById('auth-form').addEventListener('submit', async (e) => {
       errEl.classList.remove('hidden');
       return;
     }
-    showToast(authMode === 'setup' ? 'Cuenta de dueño creada y cifrada' : 'Sesión iniciada');
+    showToast(authMode === 'setup' ? 'Cuenta configurada' : 'Sesión iniciada');
     showDashboard(data.email);
   } catch (err) {
     errEl.textContent = err.message;

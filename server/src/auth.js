@@ -14,6 +14,15 @@ export class OwnerAuth {
 
     this.masterKey = this.#loadOrCreateMasterKey();
     this.owner = this.#loadOwner();
+
+    // Auto-bootstrap admin account from environment variables if not persisted yet
+    if (!this.owner && process.env.ADEPRINT_ADMIN_EMAIL && process.env.ADEPRINT_ADMIN_PASSWORD) {
+      try {
+        this.setupOwner(process.env.ADEPRINT_ADMIN_EMAIL, process.env.ADEPRINT_ADMIN_PASSWORD);
+      } catch {
+        // ignore invalid env vars
+      }
+    }
   }
 
   #loadOrCreateMasterKey() {
@@ -88,7 +97,7 @@ export class OwnerAuth {
 
   setupOwner(email, password) {
     if (this.isConfigured()) {
-      throw new Error('el dueño ya está configurado');
+      throw new Error('la cuenta de administración ya está configurada');
     }
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanPass = String(password || '');
@@ -116,7 +125,7 @@ export class OwnerAuth {
 
   verifyLogin(email, password) {
     if (!this.isConfigured()) {
-      throw new Error('primero configurá la cuenta de dueño');
+      throw new Error('primero completá la configuración inicial');
     }
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanPass = String(password || '');
