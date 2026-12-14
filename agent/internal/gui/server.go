@@ -189,6 +189,7 @@ func (s *Server) handleListPublicPrinters(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 	var job printer.PrintJob
+	var bodyStationID, bodyDeviceID string
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 
 	if strings.HasPrefix(ct, "multipart/form-data") {
@@ -201,6 +202,8 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 		job.Format = strings.TrimSpace(r.FormValue("format"))
 		job.URL = strings.TrimSpace(r.FormValue("url"))
 		job.Source = strings.TrimSpace(r.FormValue("source"))
+		bodyStationID = strings.TrimSpace(r.FormValue("station_id"))
+		bodyDeviceID = strings.TrimSpace(r.FormValue("device_id"))
 		if file, _, err := r.FormFile("file"); err == nil {
 			defer file.Close()
 			raw, rErr := io.ReadAll(io.LimitReader(file, 20<<20))
@@ -216,10 +219,18 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 			job.Payload = r.FormValue("payload")
 		}
 	} else {
-		if err := json.NewDecoder(io.LimitReader(r.Body, 25<<20)).Decode(&job); err != nil {
+		var req struct {
+			printer.PrintJob
+			StationID string `json:"station_id"`
+			DeviceID  string `json:"device_id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 25<<20)).Decode(&req); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid json payload")
 			return
 		}
+		job = req.PrintJob
+		bodyStationID = strings.TrimSpace(req.StationID)
+		bodyDeviceID = strings.TrimSpace(req.DeviceID)
 	}
 
 	if job.JobID == "" {
@@ -245,17 +256,25 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stationID := strings.TrimSpace(r.Header.Get("X-Station-ID"))
+	if stationID == "" {
+		stationID = bodyStationID
+	}
 	deviceID := strings.TrimSpace(r.Header.Get("X-Device-ID"))
+	if deviceID == "" {
+		deviceID = bodyDeviceID
+	}
+	if deviceID == "" {
+		writeErr(w, http.StatusForbidden, "device_id es obligatorio para identificar el equipo")
+		return
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	devType, devModel := detectDeviceFromUA(r.UserAgent())
+	var st store.Station
 	if stationID != "" {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		if deviceID == "" {
-			deviceID = "ip_" + host
-		}
-		_, devModel := detectDeviceFromUA(r.UserAgent())
-		st, err := s.store.BindOrVerifyStation(r.Context(), stationID, deviceID, devModel, host)
+		st, err = s.store.BindOrVerifyStation(r.Context(), stationID, deviceID, devModel, host)
 		if errors.Is(err, store.ErrStationNotFound) {
 			writeErr(w, http.StatusForbidden, "equipo no registrado en AdePrint")
 			return
@@ -264,6 +283,23 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("este enlace ya está vinculado a otro dispositivo (%s)", st.DeviceModel))
 			return
 		}
+	} else {
+		maxDev := 0
+		if maxStr, ok, _ := s.store.GetState(r.Context(), "max_devices"); ok && maxStr != "" {
+			maxDev, _ = strconv.Atoi(maxStr)
+		}
+		st, err = s.store.AutoRegisterOrVerifyDevice(r.Context(), deviceID, job.Source, devType, devModel, host, maxDev)
+		if errors.Is(err, store.ErrDeviceQuotaExceeded) {
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("límite alcanzado: tu plan permite hasta %d equipo(s). Eliminá uno en AdePrint para liberar cupo.", maxDev))
+			return
+		}
+	}
+	if err != nil {
+		writeErr(w, http.StatusForbidden, "dispositivo no autorizado")
+		return
+	}
+	if job.Source == "" {
+		job.Source = st.Name
 	}
 	remoteHost, _, rErr := net.SplitHostPort(r.RemoteAddr)
 	if rErr != nil {

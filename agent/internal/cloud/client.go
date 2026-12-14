@@ -39,6 +39,7 @@ type wsEnvelope struct {
 	DeviceID    string                  `json:"device_id,omitempty"`
 	UserAgent   string                  `json:"user_agent,omitempty"`
 	ClientIP    string                  `json:"client_ip,omitempty"`
+	PanelTest   bool                    `json:"panel_test,omitempty"`
 	OK          bool                    `json:"ok,omitempty"`
 	StationName string                  `json:"station_name,omitempty"`
 	DeviceModel string                  `json:"device_model,omitempty"`
@@ -260,13 +261,45 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 		if env.Type == "print_job" && env.Job != nil {
 			job := *env.Job
 			reqID := env.RequestID
-			if env.StationID != "" {
+			if !env.PanelTest {
+				devID := strings.TrimSpace(env.DeviceID)
+				stID := strings.TrimSpace(env.StationID)
+				if devID == "" {
+					_ = c.writeWSJSON(wsEnvelope{
+						Type:      "print_ack",
+						RequestID: reqID,
+						JobID:     job.JobID,
+						Status:    "error",
+						Error:     "device_id es obligatorio para identificar el equipo",
+					})
+					continue
+				}
 				devModel := detectModelFromUA(env.UserAgent)
-				st, err := c.store.BindOrVerifyStation(ctx, env.StationID, env.DeviceID, devModel, env.ClientIP)
+				devType := detectTypeFromUA(env.UserAgent)
+				var st store.Station
+				var err error
+				if stID != "" {
+					st, err = c.store.BindOrVerifyStation(ctx, stID, devID, devModel, env.ClientIP)
+				} else {
+					maxDev := 0
+					if maxStr, ok, _ := c.store.GetState(ctx, "max_devices"); ok && maxStr != "" {
+						maxDev, _ = strconv.Atoi(maxStr)
+					}
+					srcName := job.Source
+					if srcName == "cloud" || srcName == "web" || srcName == env.ClientIP {
+						srcName = ""
+					}
+					st, err = c.store.AutoRegisterOrVerifyDevice(ctx, devID, srcName, devType, devModel, env.ClientIP, maxDev)
+				}
 				if err != nil {
 					msg := "dispositivo no autorizado"
-					if errors.Is(err, store.ErrStationBoundToOther) {
-						msg = fmt.Sprintf("enlace vinculado a otro dispositivo (%s)", st.DeviceModel)
+					if errors.Is(err, store.ErrStationNotFound) {
+						msg = "equipo no registrado en AdePrint"
+					} else if errors.Is(err, store.ErrStationBoundToOther) {
+						msg = fmt.Sprintf("este enlace ya está vinculado a otro dispositivo (%s)", st.DeviceModel)
+					} else if errors.Is(err, store.ErrDeviceQuotaExceeded) {
+						maxStr, _, _ := c.store.GetState(ctx, "max_devices")
+						msg = fmt.Sprintf("límite alcanzado: tu plan permite hasta %s equipo(s). Eliminá uno en AdePrint para liberar cupo.", maxStr)
 					}
 					_ = c.writeWSJSON(wsEnvelope{
 						Type:      "print_ack",
@@ -277,7 +310,7 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 					})
 					continue
 				}
-				if job.Source == "" || job.Source == "cloud" {
+				if job.Source == "" || job.Source == "cloud" || job.Source == "web" {
 					job.Source = st.Name
 				}
 			}
@@ -354,7 +387,19 @@ func detectModelFromUA(ua string) string {
 	case strings.Contains(lower, "linux"):
 		return "Linux PC"
 	default:
-		return "Dispositivo móvil"
+		return "Dispositivo"
+	}
+}
+
+func detectTypeFromUA(ua string) string {
+	lower := strings.ToLower(ua)
+	switch {
+	case strings.Contains(lower, "iphone") || (strings.Contains(lower, "android") && strings.Contains(lower, "mobile")):
+		return "mobile"
+	case strings.Contains(lower, "ipad") || strings.Contains(lower, "android"):
+		return "tablet"
+	default:
+		return "pc"
 	}
 }
 

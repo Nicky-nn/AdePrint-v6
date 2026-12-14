@@ -159,7 +159,7 @@ document.getElementById('quick-print-form').addEventListener('submit', async (e)
     const body = isURL ? { url: raw } : { payload: raw + '\n' };
     if (agentId) body.agent_id = agentId;
 
-    const res = await fetch('/print', {
+    const res = await fetch('/api/test-print', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -421,6 +421,7 @@ async function loadLive() {
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
     agent_id: '${sampleAgent}',
+    device_id: 'equipo-01', // único por equipo (se auto-registra hasta max_devices)
     printer_alias: '${samplePrinter}',
     url: 'https://tu-sistema.com/documento.pdf'
   })
@@ -432,6 +433,7 @@ curl_setopt_array($ch, [
   CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
   CURLOPT_POSTFIELDS => json_encode([
     'agent_id' => '${sampleAgent}',
+    'device_id' => 'equipo-01',
     'printer_alias' => '${samplePrinter}',
     'url' => 'https://tu-sistema.com/documento.pdf'
   ])
@@ -441,12 +443,13 @@ $res = curl_exec($ch);`,
 
 requests.post('${endpointUrl}', json={
     'agent_id': '${sampleAgent}',
+    'device_id': 'equipo-01',
     'printer_alias': '${samplePrinter}',
     'url': 'https://tu-sistema.com/documento.pdf'
 })`,
         curl: `curl -X POST ${endpointUrl} \\
   -H "Content-Type: application/json" \\
-  -d '{"agent_id":"${sampleAgent}","printer_alias":"${samplePrinter}","url":"https://tu-sistema.com/documento.pdf"}'`
+  -d '{"agent_id":"${sampleAgent}","device_id":"equipo-01","printer_alias":"${samplePrinter}","url":"https://tu-sistema.com/documento.pdf"}'`
       };
       apiExampleEl.textContent = serverSnippets[serverDocLang];
     }

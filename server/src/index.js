@@ -391,6 +391,7 @@ export function createServer(customOpts = {}) {
       device_id: meta.device_id || '',
       user_agent: meta.user_agent || '',
       client_ip: meta.client_ip || '',
+      panel_test: Boolean(meta.panel_test),
     });
 
     recordJob({
@@ -987,13 +988,14 @@ export function createServer(customOpts = {}) {
         const job = {
           job_id: randomId('test'),
           printer_alias: String(body.printer_alias || '').trim(),
-          format: 'escpos_text',
-          payload: `==============================\n      ADEPRINT v6.0 CLOUD\n==============================\nAgente: ${ag.id}\nFecha:  ${new Date().toISOString()}\nEstado: OK\n==============================\n`,
+          url: String(body.url || '').trim() || undefined,
+          payload: body.url ? undefined : (String(body.payload || '').trim() || `==============================\n      ADEPRINT v6.0 CLOUD\n==============================\nAgente: ${ag.id}\nFecha:  ${new Date().toISOString()}\nEstado: OK\n==============================\n`),
+          format: body.url || body.payload ? undefined : 'escpos_text',
           cut: true,
-          source: session.role === 'owner' ? 'superadmin' : session.name || session.email,
+          source: session.role === 'owner' ? 'panel' : (session.name || session.email),
           client_ip: extractClientIP(req),
         };
-        const ack = await dispatchPrint(ag, job);
+        const ack = await dispatchPrint(ag, job, { panel_test: true, client_ip: extractClientIP(req) });
         sendJSON(res, 200, ack);
       } catch (err) {
         sendJSON(res, err.statusCode || 503, { error: err.message });
@@ -1047,9 +1049,8 @@ export function createServer(customOpts = {}) {
         error: 'Usá POST /print con Content-Type: application/json',
         example: {
           agent_id: 'ag_xxxxxxxx',
-          station_id: 'st_xxxxxxxx',
-          device_id: 'dev_xxxxxxxx',
-          payload: 'Hola desde Python',
+          device_id: 'tablet-01',
+          payload: 'Hola AdePrint',
         },
       });
       return;
@@ -1067,6 +1068,13 @@ export function createServer(customOpts = {}) {
 
       if (!body.payload && !body.url) {
         sendJSON(res, 400, { error: 'payload or url is required' });
+        return;
+      }
+
+      const stationID = String(req.headers['x-station-id'] || body.station_id || '').trim();
+      const deviceID = String(req.headers['x-device-id'] || body.device_id || '').trim();
+      if (!deviceID) {
+        sendJSON(res, 403, { error: 'device_id es obligatorio para identificar el equipo' });
         return;
       }
 
@@ -1089,12 +1097,12 @@ export function createServer(customOpts = {}) {
 
       try {
         const ack = await dispatchPrint(ag, job, {
-          station_id: String(req.headers['x-station-id'] || body.station_id || '').trim(),
-          device_id: String(req.headers['x-device-id'] || body.device_id || '').trim(),
+          station_id: stationID,
+          device_id: deviceID,
           user_agent: req.headers['user-agent'] || '',
           client_ip: clientIP,
         });
-        const isBindErr = ack.status === 'error' && /pertenece a otro equipo|no registrado|no autorizado/i.test(String(ack.error || ''));
+        const isBindErr = ack.status === 'error' && /límite alcanzado|vinculado a otro|pertenece a otro|no registrado|no autorizado|obligatorio/i.test(String(ack.error || ''));
         const code = isBindErr ? 403 : (ack.status === 'error' || ack.status === 'expired' ? 422 : 200);
         sendJSON(res, code, ack);
       } catch (err) {

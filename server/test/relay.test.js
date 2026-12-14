@@ -91,11 +91,19 @@ test('AdePrint server: encrypted Superadmin onboarding/login + multi-agent routi
     const live = await (await fetch(`${addr}/api/live`, { headers: { Cookie: cookie } })).json();
     assert.equal(live.agents_online, 2);
 
+    // Omitting station_id or device_id must be rejected with 403 (anti-scripting enforcement)
+    const noStation = await fetch(`${addr}/print`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_id: 'ag_oficina_a', payload: 'Sin station' }),
+    });
+    assert.equal(noStation.status, 403);
+
     // Omitting agent_id when 2 agents are online must return 400 (never print to random/all!)
     const ambiguous = await fetch(`${addr}/print`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ payload: 'Ambiguous' }),
+      body: JSON.stringify({ station_id: 'st_1', device_id: 'dev_1', payload: 'Ambiguous' }),
     });
     assert.equal(ambiguous.status, 400);
 
@@ -103,7 +111,7 @@ test('AdePrint server: encrypted Superadmin onboarding/login + multi-agent routi
     const resA = await fetch(`${addr}/print`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agent_id: 'ag_oficina_a', payload: 'Solo para A' }),
+      body: JSON.stringify({ agent_id: 'ag_oficina_a', station_id: 'st_a', device_id: 'dev_a', payload: 'Solo para A' }),
     });
     assert.equal(resA.status, 200);
     assert.equal(gotA.length, 1);
@@ -115,7 +123,7 @@ test('AdePrint server: encrypted Superadmin onboarding/login + multi-agent routi
         fetch(`${addr}/print`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ agent_id: 'ag_oficina_b', payload: `Burst #${i + 1}` }),
+          body: JSON.stringify({ agent_id: 'ag_oficina_b', station_id: 'st_b', device_id: 'dev_b', payload: `Burst #${i + 1}` }),
         }).then(async (r) => ({ status: r.status, body: await r.json() }))
       )
     );

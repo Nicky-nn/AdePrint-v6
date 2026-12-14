@@ -18,6 +18,7 @@ var (
 	ErrDuplicateJob        = errors.New("job already printed or in progress")
 	ErrStationNotFound     = errors.New("equipo no registrado en AdePrint")
 	ErrStationBoundToOther = errors.New("este equipo ya está vinculado a otro dispositivo")
+	ErrDeviceQuotaExceeded = errors.New("límite de equipos alcanzado")
 )
 
 const maxInMemoryJobs = 200
@@ -387,6 +388,59 @@ func (s *Store) BindOrVerifyStation(_ context.Context, stationID, deviceID, devi
 		return s.stations[i], nil
 	}
 	return Station{}, ErrStationNotFound
+}
+
+// AutoRegisterOrVerifyDevice allows zero-config onboarding for up to maxDevices:
+// - If deviceID is already registered in any station, it is allowed immediately.
+// - If deviceID is new and len(stations) < maxDevices (or maxDevices <= 0), it auto-registers.
+// - If the quota is full, it returns ErrDeviceQuotaExceeded until an old station is deleted.
+func (s *Store) AutoRegisterOrVerifyDevice(_ context.Context, deviceID, deviceName, deviceType, deviceModel, ip string, maxDevices int) (Station, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().Unix()
+
+	for i := range s.stations {
+		if s.stations[i].BoundDeviceID == deviceID {
+			s.stations[i].LastIP = ip
+			s.stations[i].LastSeen = now
+			if s.stations[i].DeviceModel == "" && deviceModel != "" {
+				s.stations[i].DeviceModel = deviceModel
+			}
+			return s.stations[i], nil
+		}
+	}
+
+	if maxDevices > 0 && len(s.stations) >= maxDevices {
+		return Station{}, ErrDeviceQuotaExceeded
+	}
+
+	if deviceType == "" {
+		deviceType = "pc"
+	}
+	name := deviceName
+	if name == "" {
+		if deviceModel != "" && deviceModel != "Equipo LAN" && deviceModel != "Dispositivo" {
+			name = fmt.Sprintf("%s #%d", deviceModel, len(s.stations)+1)
+		} else {
+			name = fmt.Sprintf("Equipo #%d", len(s.stations)+1)
+		}
+	}
+
+	st := Station{
+		ID:            fmt.Sprintf("st_%d", time.Now().UnixNano()),
+		Name:          name,
+		DeviceType:    deviceType,
+		BoundDeviceID: deviceID,
+		DeviceModel:   deviceModel,
+		LastIP:        ip,
+		LastSeen:      now,
+		CreatedAt:     now,
+	}
+	s.stations = append(s.stations, st)
+	if err := s.saveLocked(); err != nil {
+		return Station{}, err
+	}
+	return st, nil
 }
 
 func (s *Store) TouchStation(_ context.Context, id, ip string) {
