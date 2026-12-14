@@ -498,6 +498,71 @@ export function createServer(customOpts = {}) {
       return;
     }
 
+    // Universal AdePrint JS SDK (LAN-first always; Cloud fallback only if LAN unreachable & relay configured)
+    if (req.method === 'GET' && (pathname === '/sdk.js' || pathname === '/pos-sdk.js')) {
+      const origin = `${isHTTPSRequest(req) ? 'https' : 'http'}://${req.headers.host || 'localhost'}`;
+      const sdk = `// AdePrint SDK v6.0 — Prioridad LAN siempre, fallback Nube automático solo si aplica
+(function (w) {
+  let cfg = { lanUrl: '', relayUrl: '', agentId: '', stationId: '' };
+  w.AdePrint = {
+    init(options = {}) {
+      cfg = { ...cfg, ...options };
+      if (!cfg.relayUrl && options.cloud !== false) cfg.relayUrl = '${origin}';
+    },
+    async print({ printer = '', printer_alias = '', url = '', payload = '', format = '', copies = 1, cut } = {}) {
+      const alias = printer || printer_alias;
+      const body = JSON.stringify({
+        agent_id: cfg.agentId || undefined,
+        printer_alias: alias,
+        url: url || undefined,
+        payload: payload || undefined,
+        format: format || undefined,
+        copies,
+        ...(typeof cut === 'boolean' ? { cut } : {}),
+      });
+      const headers = { 'Content-Type': 'application/json' };
+      if (cfg.stationId) headers['X-Station-ID'] = cfg.stationId;
+      const devId = w.localStorage ? localStorage.getItem('adeprint_device_id') : '';
+      if (devId) headers['X-Device-ID'] = devId;
+
+      const post = async (base, ms, isLocal) => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), ms);
+        try {
+          const o = { method: 'POST', headers, body, signal: ctrl.signal };
+          if (isLocal) o.targetAddressSpace = 'local';
+          const r = await fetch(base.replace(/\\/$/, '') + '/print', o);
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
+          return data;
+        } finally { clearTimeout(t); }
+      };
+
+      // 1. Misma PC (2 ms, sin internet)
+      try { return await post('http://127.0.0.1:7777', 700, true); } catch {}
+
+      // 2. Red LAN directa (Prioridad principal)
+      if (cfg.lanUrl) {
+        try { return await post(cfg.lanUrl, 1500, true); } catch {}
+      }
+
+      // 3. Fallback Nube (solo si el plan/relay está configurado)
+      if (!cfg.relayUrl) {
+        throw new Error('AdePrint no accesible en red local y sin servidor nube configurado');
+      }
+      return await post(cfg.relayUrl, 20000, false);
+    },
+  };
+})(window);
+`;
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      res.end(sdk);
+      return;
+    }
+
     // Health check
     if (req.method === 'GET' && pathname === '/healthz') {
       const mem = process.memoryUsage();

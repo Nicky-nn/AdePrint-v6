@@ -350,22 +350,26 @@ async function loadLive() {
     const agentsWrap = document.getElementById('agents-list');
     const agents = data.agents || [];
     const sampleAgent = agents[0]?.agent_id || 'TU_AGENT_ID';
+    const sampleLan = agents[0]?.lan_url || 'http://192.168.1.100:7777';
     const samplePrinter = agents[0]?.printers?.[0]?.alias || 'impresora_1';
     const apiExampleEl = document.getElementById('server-api-example');
     if (apiExampleEl) {
-      apiExampleEl.textContent = `// 1. Imprimir PDF / Imagen por URL (o texto en "payload")
-await fetch('${endpointUrl}', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    agent_id: '${sampleAgent}',
-    printer_alias: '${samplePrinter}',
-    url: 'https://tu-sistema.com/documento.pdf'
-  })
-});
+      apiExampleEl.textContent = `<!-- 1. Incluí el SDK de AdePrint en tu web -->
+<script src="${location.origin}/sdk.js"></script>
 
-// 2. Consultar impresoras disponibles del agente
-// GET ${location.origin}/printers?agent_id=${sampleAgent}`;
+<script>
+  // 2. Configurá 1 sola vez (siempre intenta LAN primero; usa nube solo si LAN no responde)
+  AdePrint.init({
+    lanUrl: '${sampleLan}',
+    agentId: '${sampleAgent}'
+  });
+
+  // 3. Imprimí con 1 línea (PDF por URL, imagen, base64 o texto)
+  await AdePrint.print({
+    printer: '${samplePrinter}',
+    url: 'https://tu-sistema.com/documento.pdf'
+  });
+</script>`;
     }
     if (!agents.length) {
       agentsWrap.innerHTML = '<div class="empty-inline">Ningún agente conectado</div>';

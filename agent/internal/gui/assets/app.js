@@ -878,45 +878,39 @@ async function loadStatus() {
             accBox.classList.add("hidden");
         }
 
-        // Populate live API / Integration docs with this agent's real values
+        // Populate live API / Integration docs with 1-line SDK (LAN-first always; Cloud only if configured)
         const agentId = s.agent_id || "ag_...";
-        const cloudBase = s.relay_url || "https://adeprint.lynz.shop";
+        const hasCloud = Boolean(s.relay_url);
+        const cloudBase = s.relay_url || "";
         const firstPrinter = (state.printers[0] && state.printers[0].alias) ? state.printers[0].alias : "impresora_1";
         document.getElementById("doc-agent-id").textContent = agentId;
         document.getElementById("doc-lan-endpoint").textContent = `${state.lanUrl}/print`;
-        document.getElementById("doc-cloud-endpoint").textContent = `${cloudBase}/print`;
+        document.getElementById("doc-cloud-endpoint").textContent = hasCloud ? `${cloudBase}/print` : "No configurado (Solo LAN)";
 
-        const smartCode = `// Imprimir PDF por URL (también acepta imagen URL, base64 o texto)
-await fetch('${cloudBase}/print', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    agent_id: '${agentId}',
-    printer_alias: '${firstPrinter}',
-    url: 'https://tu-sistema.com/factura.pdf'
-  })
+        const sdkSrc = hasCloud ? `${cloudBase}/sdk.js` : `${state.lanUrl}/sdk.js`;
+        const initLines = hasCloud
+            ? `  AdePrint.init({\n    lanUrl: '${state.lanUrl}',\n    relayUrl: '${cloudBase}',\n    agentId: '${agentId}'\n  });`
+            : `  AdePrint.init({\n    lanUrl: '${state.lanUrl}'\n  });`;
+
+        const smartCode = `<!-- 1. Incluí el SDK (el desarrollador NO maneja LAN ni Nube manualmente) -->
+<script src="${sdkSrc}"></script>
+
+<script>
+  // 2. Inicializá una sola vez: prioridad LAN siempre${hasCloud ? ', fallback Nube automático' : ' (solo LAN)'}
+${initLines}
+
+  // 3. Imprimí en 1 línea (PDF por URL, imagen, base64 o texto)
+  await AdePrint.print({
+    printer: '${firstPrinter}',
+    url: 'https://tu-sistema.com/documento.pdf'
+  });
+</script>`;
+
+        const hybridCode = `// También podés imprimir texto plano o base64 con la misma función:
+await AdePrint.print({
+  printer: '${firstPrinter}',
+  payload: 'Comprobante #001\\nGracias por su visita'
 });`;
-
-        const hybridCode = `async function imprimirAdePrint({ printer_alias = '${firstPrinter}', url, payload }) {
-  const body = JSON.stringify({ agent_id: '${agentId}', printer_alias, url, payload });
-  const headers = { 'Content-Type': 'application/json' };
-
-  // 1. Misma PC (2 ms, sin internet)
-  try {
-    const r = await fetch('http://127.0.0.1:7777/print', { method: 'POST', headers, body, signal: AbortSignal.timeout(700) });
-    if (r.ok) return await r.json();
-  } catch {}
-
-  // 2. Red LAN directa (Chrome/Edge en misma Wi-Fi)
-  try {
-    const r = await fetch('${state.lanUrl}/print', { method: 'POST', targetAddressSpace: 'local', headers, body, signal: AbortSignal.timeout(1500) });
-    if (r.ok) return await r.json();
-  } catch {}
-
-  // 3. Fallback Nube (Safari, iPhone, 4G)
-  const r = await fetch('${cloudBase}/print', { method: 'POST', headers, body });
-  return await r.json();
-}`;
         document.getElementById("doc-code-smart").textContent = smartCode;
         document.getElementById("doc-code-hybrid").textContent = hybridCode;
 
