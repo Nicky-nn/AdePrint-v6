@@ -204,6 +204,64 @@ test('AdePrint server: encrypted Superadmin onboarding/login + multi-agent routi
     assert.equal(clientLive.recent_jobs[0].channel, 'lan');
     assert.equal(clientLive.stats.lan, 1);
 
+    // 6. Remote 4G /client page + strict 1-to-1 station binding via /api/remote/ping
+    const clientPage = await fetch(`${addr}/client?agent=ag_cliente_1&station=st_cel_1&name=Celular+1`);
+    assert.equal(clientPage.status, 200);
+    const clientHtml = await clientPage.text();
+    assert.ok(clientHtml.includes('Datos Móviles'));
+
+    const boundDevices = new Map();
+    wsTok.addEventListener('message', (evt) => {
+      const env = JSON.parse(String(evt.data));
+      if (env.type === 'station_verify') {
+        const cur = boundDevices.get(env.station_id);
+        if (!cur || cur === env.device_id) {
+          boundDevices.set(env.station_id, env.device_id);
+          wsTok.send(JSON.stringify({
+            type: 'station_verify_ack',
+            request_id: env.request_id,
+            ok: true,
+            station_name: 'Celular 1',
+            device_model: 'iPhone',
+          }));
+        } else {
+          wsTok.send(JSON.stringify({
+            type: 'station_verify_ack',
+            request_id: env.request_id,
+            ok: false,
+            error: 'Este enlace ya pertenece a otro equipo (iPhone).',
+          }));
+        }
+      }
+    });
+
+    // First phone binds successfully (200)
+    const ping1 = await fetch(`${addr}/api/remote/ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_id: 'ag_cliente_1', station_id: 'st_cel_1', device_id: 'dev-phone-1' }),
+    });
+    assert.equal(ping1.status, 200);
+    const ping1Body = await ping1.json();
+    assert.equal(ping1Body.status, 'connected');
+    assert.equal(ping1Body.station_name, 'Celular 1');
+
+    // Same phone again stays allowed (200)
+    const ping1Again = await fetch(`${addr}/api/remote/ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_id: 'ag_cliente_1', station_id: 'st_cel_1', device_id: 'dev-phone-1' }),
+    });
+    assert.equal(ping1Again.status, 200);
+
+    // Second phone trying to reuse the same station link is rejected (403)
+    const ping2 = await fetch(`${addr}/api/remote/ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_id: 'ag_cliente_1', station_id: 'st_cel_1', device_id: 'dev-phone-2' }),
+    });
+    assert.equal(ping2.status, 403);
+
     wsTok.close();
     wsA.close();
     wsB.close();

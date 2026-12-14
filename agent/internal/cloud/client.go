@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -34,6 +35,13 @@ type wsEnvelope struct {
 	MaxPrinters int                     `json:"max_printers,omitempty"`
 	ExpiresAt   int64                   `json:"expires_at,omitempty"`
 	Report      *printer.JobReport      `json:"report,omitempty"`
+	StationID   string                  `json:"station_id,omitempty"`
+	DeviceID    string                  `json:"device_id,omitempty"`
+	UserAgent   string                  `json:"user_agent,omitempty"`
+	ClientIP    string                  `json:"client_ip,omitempty"`
+	OK          bool                    `json:"ok,omitempty"`
+	StationName string                  `json:"station_name,omitempty"`
+	DeviceModel string                  `json:"device_model,omitempty"`
 }
 
 // Client maintains the optional WebSocket relay tunnel to the central server
@@ -220,8 +228,59 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 			log.Printf("[cloud-ws] authenticated as %s (max_devices=%d, max_printers=%d)", env.UserName, env.MaxDevices, env.MaxPrinters)
 			continue
 		}
+		if env.Type == "station_verify" {
+			reqID := env.RequestID
+			devModel := detectModelFromUA(env.UserAgent)
+			st, err := c.store.BindOrVerifyStation(ctx, env.StationID, env.DeviceID, devModel, env.ClientIP)
+			ack := wsEnvelope{
+				Type:      "station_verify_ack",
+				RequestID: reqID,
+			}
+			if errors.Is(err, store.ErrStationNotFound) {
+				ack.OK = false
+				ack.Error = "este equipo fue eliminado o no existe en AdePrint"
+			} else if errors.Is(err, store.ErrStationBoundToOther) {
+				who := st.DeviceModel
+				if who == "" {
+					who = "otro dispositivo"
+				}
+				ack.OK = false
+				ack.Error = fmt.Sprintf("este enlace ya está vinculado a %s. Eliminá el equipo en AdePrint para cambiarlo.", who)
+			} else if err != nil {
+				ack.OK = false
+				ack.Error = err.Error()
+			} else {
+				ack.OK = true
+				ack.StationName = st.Name
+				ack.DeviceModel = st.DeviceModel
+			}
+			_ = c.writeWSJSON(ack)
+			continue
+		}
 		if env.Type == "print_job" && env.Job != nil {
 			job := *env.Job
+			reqID := env.RequestID
+			if env.StationID != "" {
+				devModel := detectModelFromUA(env.UserAgent)
+				st, err := c.store.BindOrVerifyStation(ctx, env.StationID, env.DeviceID, devModel, env.ClientIP)
+				if err != nil {
+					msg := "dispositivo no autorizado"
+					if errors.Is(err, store.ErrStationBoundToOther) {
+						msg = fmt.Sprintf("enlace vinculado a otro dispositivo (%s)", st.DeviceModel)
+					}
+					_ = c.writeWSJSON(wsEnvelope{
+						Type:      "print_ack",
+						RequestID: reqID,
+						JobID:     job.JobID,
+						Status:    "error",
+						Error:     msg,
+					})
+					continue
+				}
+				if job.Source == "" || job.Source == "cloud" {
+					job.Source = st.Name
+				}
+			}
 			if job.Source == "" {
 				job.Source = "cloud"
 			}
@@ -238,7 +297,6 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 					}
 				}
 			}
-			reqID := env.RequestID
 			go func() {
 				res := c.engine.Submit(ctx, job)
 				_ = c.writeWSJSON(wsEnvelope{
@@ -275,6 +333,29 @@ func (c *Client) writeWSJSON(v any) error {
 	}
 	_ = c.wsConn.SetWriteDeadline(time.Now().Add(8 * time.Second))
 	return c.wsConn.WriteJSON(v)
+}
+
+func detectModelFromUA(ua string) string {
+	lower := strings.ToLower(ua)
+	switch {
+	case strings.Contains(lower, "iphone"):
+		return "iPhone"
+	case strings.Contains(lower, "ipad"):
+		return "iPad"
+	case strings.Contains(lower, "android"):
+		if strings.Contains(lower, "mobile") {
+			return "Android"
+		}
+		return "Tablet Android"
+	case strings.Contains(lower, "macintosh"):
+		return "Mac"
+	case strings.Contains(lower, "windows"):
+		return "Windows PC"
+	case strings.Contains(lower, "linux"):
+		return "Linux PC"
+	default:
+		return "Dispositivo móvil"
+	}
 }
 
 func toWebSocketURL(httpURL, agentID string) (string, error) {

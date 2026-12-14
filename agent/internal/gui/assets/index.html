@@ -439,15 +439,23 @@
       </div>
       <div class="modal-body">
         <div class="field">
-          <span>Enlace de prueba directa (abrilo desde el otro equipo)</span>
+          <span>Enlace Wi-Fi / Red Local (LAN)</span>
           <div class="copy-box">
             <span class="mono" id="connect-client-url" style="overflow:hidden;text-overflow:ellipsis;">—</span>
-            <button type="button" class="btn dark sm" id="copy-client-url-btn">Copiar enlace</button>
+            <button type="button" class="btn light sm" id="copy-client-url-btn">Copiar LAN</button>
+          </div>
+        </div>
+
+        <div class="field hidden" id="connect-cloud-wrap">
+          <span>Enlace Datos Móviles / 4G (Nube · mismo casamiento 1 a 1)</span>
+          <div class="copy-box">
+            <span class="mono" id="connect-cloud-url" style="overflow:hidden;text-overflow:ellipsis;">—</span>
+            <button type="button" class="btn dark sm" id="copy-cloud-url-btn">Copiar 4G</button>
           </div>
         </div>
 
         <div class="field">
-          <span>Endpoint API para integrar en tu sistema web (LAN directa)</span>
+          <span>Endpoint API para integrar en tu sistema</span>
           <pre class="code-block mono" id="connect-code-snippet"></pre>
         </div>
 

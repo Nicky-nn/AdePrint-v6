@@ -560,6 +560,7 @@ window.deleteStation = async (id) => {
 
 // Connect Station Modal (direct LAN test URL + fetch snippet)
 let currentClientUrl = "";
+let currentCloudClientUrl = "";
 let currentSnippet = "";
 
 window.openConnectStationModal = (id) => {
@@ -570,8 +571,18 @@ window.openConnectStationModal = (id) => {
         state.printers[0] && state.printers[0].alias
             ? state.printers[0].alias
             : "impresora_1";
-    // Unique 1-to-1 binding URL: locks permanently to the first device that opens it.
     currentClientUrl = `${base}/client?station=${encodeURIComponent(st.id)}&name=${encodeURIComponent(st.name)}`;
+
+    const cloudWrap = document.getElementById("connect-cloud-wrap");
+    if (state.relayUrl) {
+        const cleanRelay = state.relayUrl.replace(/\/$/, "");
+        currentCloudClientUrl = `${cleanRelay}/client?agent=${encodeURIComponent(state.agentId || "")}&station=${encodeURIComponent(st.id)}&name=${encodeURIComponent(st.name)}`;
+        document.getElementById("connect-cloud-url").textContent = currentCloudClientUrl;
+        cloudWrap.classList.remove("hidden");
+    } else {
+        currentCloudClientUrl = "";
+        cloudWrap.classList.add("hidden");
+    }
     currentSnippet = `fetch('${base}/print', {
   method: 'POST',
   targetAddressSpace: 'local', // Chrome 138+ / Edge: permite HTTPS -> LAN HTTP
@@ -607,9 +618,21 @@ document
     .addEventListener("click", async () => {
         try {
             await navigator.clipboard.writeText(currentClientUrl);
-            showToast("Enlace de prueba copiado");
+            showToast("Enlace LAN copiado");
         } catch {
             showToast(currentClientUrl);
+        }
+    });
+
+document
+    .getElementById("copy-cloud-url-btn")
+    .addEventListener("click", async () => {
+        if (!currentCloudClientUrl) return;
+        try {
+            await navigator.clipboard.writeText(currentCloudClientUrl);
+            showToast("Enlace 4G / Nube copiado");
+        } catch {
+            showToast(currentCloudClientUrl);
         }
     });
 
@@ -851,6 +874,8 @@ async function loadStatus() {
         state.detected = s.detected_printers || [];
         state.jobs = s.recent_jobs || [];
         state.lanUrl = s.lan_url || "http://127.0.0.1:7777";
+        state.relayUrl = s.relay_url || "";
+        state.agentId = s.agent_id || "";
         state.cloudConnected = Boolean(s.cloud_connected);
         state.hasToken = Boolean(s.has_token);
         state.scanning = Boolean(s.scanning);

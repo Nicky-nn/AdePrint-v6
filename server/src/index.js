@@ -19,6 +19,181 @@ const STATIC_FILES = {
 
 const MAX_RECENT_JOBS = 200;
 
+const REMOTE_CLIENT_HTML = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AdePrint — Cliente Móvil / Nube</title>
+  <link rel="icon" type="image/png" href="/ui/logo.png" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f6f8; color: #14161b; padding: 20px; }
+    .card { max-width: 440px; margin: 20px auto; background: #fff; border: 1px solid #e6e8ee; border-radius: 16px; padding: 22px; box-shadow: 0 8px 24px rgba(15,23,42,.06); }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    h1 { margin: 0; font-size: 17px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #ecfdf3; color: #15803d; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #16a34a; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #525866; margin: 12px 0 5px; }
+    select, textarea, input[type="url"] { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid #d3d7e0; font-family: inherit; font-size: 13.5px; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 12px 0 6px; }
+    .tab { padding: 8px; border: 1px solid #d3d7e0; border-radius: 9px; background: #f9fafb; color: #525866; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .tab.active { background: #181a1f; color: #fff; border-color: #181a1f; }
+    .pane { display: none; }
+    .pane.active { display: block; }
+    button.primary { margin-top: 14px; width: 100%; padding: 11px; border: none; border-radius: 10px; background: #181a1f; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+    button.primary:disabled { opacity: .45; }
+    .msg { margin-top: 12px; font-size: 12.5px; color: #525866; text-align: center; }
+    .msg.ok { color: #15803d; }
+    .msg.err { color: #dc2626; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top">
+      <h1>AdePrint · Datos Móviles</h1>
+      <span class="pill" id="status-pill"><span class="dot" id="status-dot"></span><span id="status-text">Verificando...</span></span>
+    </div>
+    <p id="device-info" style="margin:0 0 10px;font-size:13px;color:#525866;">Verificando vinculación con AdePrint...</p>
+    <label for="printer">Impresora destino</label>
+    <select id="printer"><option value="">Cargando impresoras...</option></select>
+    <div class="tabs">
+      <button type="button" class="tab active" data-mode="text">Texto</button>
+      <button type="button" class="tab" data-mode="url">URL (PDF / Img)</button>
+    </div>
+    <div class="pane active" id="pane-text">
+      <label for="text">Texto de prueba</label>
+      <textarea id="text" rows="4">PRUEBA DESDE DATOS MOVILES (4G)
+AdePrint v6.0 - Nube OK</textarea>
+    </div>
+    <div class="pane" id="pane-url">
+      <label for="url-input">URL directa de PDF o Imagen</label>
+      <input type="url" id="url-input" placeholder="https://ejemplo.com/documento.pdf" />
+    </div>
+    <button class="primary" id="send-btn" disabled>Imprimir ahora</button>
+    <div id="msg" class="msg"></div>
+  </div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const agentId = params.get('agent') || '';
+    const stationId = params.get('station') || '';
+    let stationName = params.get('name') || '';
+    let mode = 'text';
+    let deviceId = localStorage.getItem('adeprint_device_id') || '';
+    if (!deviceId) {
+      deviceId = 'dev_' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      localStorage.setItem('adeprint_device_id', deviceId);
+    }
+    let boundOk = false;
+
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.mode;
+        document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('pane-' + mode).classList.add('active');
+      });
+    });
+
+    function setBlocked(reason) {
+      boundOk = false;
+      document.getElementById('send-btn').disabled = true;
+      const pill = document.getElementById('status-pill');
+      pill.style.background = '#fef2f2';
+      pill.style.color = '#dc2626';
+      document.getElementById('status-dot').style.background = '#dc2626';
+      document.getElementById('status-text').textContent = 'Bloqueado';
+      const info = document.getElementById('device-info');
+      info.style.color = '#dc2626';
+      info.textContent = reason;
+    }
+
+    async function ping() {
+      if (!stationId) {
+        setBlocked('Enlace inválido: copiá el enlace desde AdePrint.');
+        return;
+      }
+      try {
+        const res = await fetch('/api/remote/ping', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Station-ID': stationId, 'X-Device-ID': deviceId },
+          body: JSON.stringify({ agent_id: agentId, station_id: stationId, device_id: deviceId })
+        });
+        const info = await res.json();
+        if (!res.ok) {
+          setBlocked(info.error || 'Dispositivo no autorizado');
+          return;
+        }
+        boundOk = true;
+        if (info.station_name) stationName = info.station_name;
+        document.getElementById('status-text').textContent = 'Vinculado (4G)';
+        document.getElementById('device-info').textContent =
+          'Equipo: ' + stationName + ' (' + (info.device_model || 'Móvil') + ') · Vía Nube';
+        if (document.getElementById('printer').value) {
+          document.getElementById('send-btn').disabled = false;
+        }
+      } catch {
+        setBlocked('Sin conexión con el servidor de AdePrint.');
+      }
+    }
+
+    async function loadPrinters() {
+      const sel = document.getElementById('printer');
+      try {
+        const q = agentId ? ('?agent_id=' + encodeURIComponent(agentId)) : '';
+        const res = await fetch('/printers' + q);
+        const data = await res.json();
+        const list = data.printers || (data.agents && data.agents[0] && data.agents[0].printers) || [];
+        if (!list.length) {
+          sel.innerHTML = '<option value="">Sin impresoras en línea</option>';
+          document.getElementById('send-btn').disabled = true;
+          return;
+        }
+        sel.innerHTML = list.map(p => '<option value="' + p.alias + '">' + p.alias + '</option>').join('');
+        if (boundOk) document.getElementById('send-btn').disabled = false;
+      } catch {
+        sel.innerHTML = '<option value="">Error al cargar impresoras</option>';
+      }
+    }
+
+    document.getElementById('send-btn').addEventListener('click', async () => {
+      if (!boundOk) return;
+      const alias = document.getElementById('printer').value;
+      const msg = document.getElementById('msg');
+      if (!alias) return;
+      msg.className = 'msg';
+      msg.textContent = 'Enviando por nube...';
+      try {
+        const body = { agent_id: agentId || undefined, printer_alias: alias, source: stationName };
+        if (mode === 'url') {
+          body.url = document.getElementById('url-input').value.trim();
+          if (!body.url) throw new Error('Pegá una URL de PDF o imagen');
+        } else {
+          body.payload = document.getElementById('text').value + '\nEquipo: ' + stationName + '\n';
+        }
+        const res = await fetch('/print', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Station-ID': stationId, 'X-Device-ID': deviceId },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Error');
+        msg.className = 'msg ok';
+        msg.textContent = 'Impreso correctamente (' + data.status + ')';
+        ping();
+      } catch (e) {
+        msg.className = 'msg err';
+        msg.textContent = 'Error: ' + e.message;
+      }
+    });
+
+    ping().then(loadPrinters);
+    setInterval(ping, 20000);
+  </script>
+</body>
+</html>`;
+
 function extractClientIP(req) {
   const fwd = req.headers['x-forwarded-for'];
   if (fwd) return String(fwd).split(',')[0].trim();
@@ -202,13 +377,21 @@ export function createServer(customOpts = {}) {
       ag.socket.bufferedAmount <= opts.maxBufferedBytes
     ) {
       const item = ag.waitQueue.shift();
-      sendOverWS(ag, item.job, item.resolve, item.reject);
+      sendOverWS(ag, item.job, item.resolve, item.reject, item.meta || {});
     }
   }
 
-  function sendOverWS(ag, job, resolve, reject) {
+  function sendOverWS(ag, job, resolve, reject, meta = {}) {
     const reqId = randomId('req');
-    const frame = JSON.stringify({ type: 'print_job', request_id: reqId, job });
+    const frame = JSON.stringify({
+      type: 'print_job',
+      request_id: reqId,
+      job,
+      station_id: meta.station_id || '',
+      device_id: meta.device_id || '',
+      user_agent: meta.user_agent || '',
+      client_ip: meta.client_ip || '',
+    });
 
     recordJob({
       job_id: job.job_id,
@@ -243,7 +426,7 @@ export function createServer(customOpts = {}) {
     });
   }
 
-  function dispatchPrint(ag, job) {
+  function dispatchPrint(ag, job, meta = {}) {
     if (!isOnline(ag)) {
       return Promise.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
     }
@@ -252,7 +435,7 @@ export function createServer(customOpts = {}) {
     }
     return new Promise((resolve, reject) => {
       if (ag.pending.size < opts.maxInflight && ag.socket.bufferedAmount <= opts.maxBufferedBytes) {
-        sendOverWS(ag, job, resolve, reject);
+        sendOverWS(ag, job, resolve, reject, meta);
       } else {
         recordJob({
           job_id: job.job_id,
@@ -266,8 +449,37 @@ export function createServer(customOpts = {}) {
           detail: `En cola (#${ag.waitQueue.length + 1})`,
           updated_at: Math.floor(Date.now() / 1000),
         });
-        ag.waitQueue.push({ job, resolve, reject });
+        ag.waitQueue.push({ job, resolve, reject, meta });
       }
+    });
+  }
+
+  function verifyStationOverWS(ag, { station_id, device_id, user_agent, client_ip }) {
+    if (!isOnline(ag)) {
+      return Promise.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
+    }
+    const reqId = randomId('ver');
+    const frame = JSON.stringify({
+      type: 'station_verify',
+      request_id: reqId,
+      station_id,
+      device_id,
+      user_agent,
+      client_ip,
+    });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        ag.pending.delete(reqId);
+        reject(Object.assign(new Error('tiempo agotado verificando equipo'), { statusCode: 504 }));
+      }, 8000);
+      ag.pending.set(reqId, { resolve, reject, timer, jobId: '' });
+      ag.socket.send(frame, (err) => {
+        if (err) {
+          clearTimeout(timer);
+          ag.pending.delete(reqId);
+          reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
+        }
+      });
     });
   }
 
@@ -334,6 +546,21 @@ export function createServer(customOpts = {}) {
       try {
         env = JSON.parse(rawBuf.toString('utf8'));
       } catch {
+        return;
+      }
+
+      if (env.type === 'station_verify_ack' && env.request_id) {
+        const entry = ag.pending.get(env.request_id);
+        if (entry) {
+          clearTimeout(entry.timer);
+          ag.pending.delete(env.request_id);
+          entry.resolve({
+            ok: Boolean(env.ok),
+            error: env.error || '',
+            station_name: env.station_name || '',
+            device_model: env.device_model || '',
+          });
+        }
         return;
       }
 
@@ -560,6 +787,53 @@ export function createServer(customOpts = {}) {
         'Cache-Control': 'no-cache',
       });
       res.end(sdk);
+      return;
+    }
+
+    // Remote 4G/Cloud client test page (enforces same 1-to-1 device binding via agent WS)
+    if (req.method === 'GET' && pathname === '/client') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(REMOTE_CLIENT_HTML);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/remote/ping') {
+      let body = {};
+      try {
+        body = await readJSONBody(req, 16 * 1024);
+      } catch {
+        sendJSON(res, 400, { error: 'invalid json' });
+        return;
+      }
+      const stationID = String(body.station_id || req.headers['x-station-id'] || '').trim();
+      const deviceID = String(body.device_id || req.headers['x-device-id'] || '').trim();
+      if (!stationID || !deviceID) {
+        sendJSON(res, 400, { error: 'station_id y device_id son obligatorios' });
+        return;
+      }
+      try {
+        const ag = resolveTargetAgent(body.agent_id || req.headers['x-agent-id']);
+        const ver = await verifyStationOverWS(ag, {
+          station_id: stationID,
+          device_id: deviceID,
+          user_agent: req.headers['user-agent'] || '',
+          client_ip: extractClientIP(req),
+        });
+        if (!ver.ok) {
+          sendJSON(res, 403, { error: ver.error || 'dispositivo no autorizado' });
+          return;
+        }
+        sendJSON(res, 200, {
+          status: 'connected',
+          agent_id: ag.id,
+          station_id: stationID,
+          station_name: ver.station_name,
+          device_model: ver.device_model,
+          client_ip: extractClientIP(req),
+        });
+      } catch (err) {
+        sendJSON(res, err.statusCode || 503, { error: err.message });
+      }
       return;
     }
 
@@ -801,7 +1075,12 @@ export function createServer(customOpts = {}) {
       };
 
       try {
-        const ack = await dispatchPrint(ag, job);
+        const ack = await dispatchPrint(ag, job, {
+          station_id: String(req.headers['x-station-id'] || body.station_id || '').trim(),
+          device_id: String(req.headers['x-device-id'] || body.device_id || '').trim(),
+          user_agent: req.headers['user-agent'] || '',
+          client_ip: clientIP,
+        });
         const code = ack.status === 'error' || ack.status === 'expired' ? 422 : 200;
         sendJSON(res, code, ack);
       } catch (err) {
