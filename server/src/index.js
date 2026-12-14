@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { OwnerAuth } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(__dirname, 'ui');
@@ -15,7 +16,7 @@ const STATIC_FILES = {
   '/ui/logo.png': { type: 'image/png', body: fs.readFileSync(path.join(UI_DIR, 'logo.png')) },
 };
 
-const MAX_RECENT_JOBS = 40;
+const MAX_RECENT_JOBS = 50;
 
 function randomId(prefix) {
   return `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
@@ -26,16 +27,17 @@ function setCORS(req, res) {
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
   } else {
     res.setHeader('Access-Control-Allow-Origin', '*');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-Device-Token, X-Station-ID, X-Device-ID');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-Device-Token, X-Agent-ID, X-Station-ID, X-Device-ID');
 }
 
-function sendJSON(res, code, data) {
+function sendJSON(res, code, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
   res.end(body);
 }
 
@@ -64,10 +66,15 @@ function readJSONBody(req, maxBytes) {
   });
 }
 
+function isHTTPSRequest(req) {
+  return req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket?.encrypted);
+}
+
 export function createServer(customOpts = {}) {
   const opts = {
     port: Number(process.env.ADEPRINT_SERVER_PORT || 8080),
     host: process.env.ADEPRINT_SERVER_HOST || '0.0.0.0',
+    dataDir: process.env.ADEPRINT_DATA_DIR || './data',
     printTimeoutMs: Number(process.env.ADEPRINT_PRINT_TIMEOUT_MS || 25000),
     maxPayloadBytes: Number(process.env.ADEPRINT_MAX_PAYLOAD_BYTES || 25 * 1024 * 1024),
     maxBufferedBytes: Number(process.env.ADEPRINT_MAX_BUFFERED_BYTES || 16 * 1024 * 1024),
@@ -78,12 +85,11 @@ export function createServer(customOpts = {}) {
     ...customOpts,
   };
 
-  // Pure in-memory state (ultra low RAM, zero DB overhead)
-  let agent = null; // { socket, lastPongAt, connectedAt, pending: Map<reqId, {resolve, reject, timer, jobId}> }
-  let lanInfo = { ip: '', port: 7777 };
-  let printers = [];
+  const auth = new OwnerAuth(opts.dataDir);
+
+  // Multi-agent Map: agentId -> { id, socket, lastPongAt, connectedAt, lanIP, lanPort, printers, pending: Map, waitQueue: [] }
+  const agents = new Map();
   const recentJobs = []; // newest first
-  const waitQueue = []; // FIFO queue when inflight >= maxInflight
 
   function recordJob(job) {
     const idx = recentJobs.findIndex((j) => j.job_id === job.job_id);
@@ -95,52 +101,81 @@ export function createServer(customOpts = {}) {
     }
   }
 
-  function isAgentOnline() {
-    return Boolean(agent && agent.socket.readyState === 1);
+  function isOnline(ag) {
+    return Boolean(ag && ag.socket && ag.socket.readyState === 1);
   }
 
-  function teardownAgent(target) {
-    if (!target) return;
-    if (agent === target) {
-      agent = null;
-      printers = printers.map((p) => ({ ...p, status: 'offline' }));
+  function onlineAgents() {
+    const out = [];
+    for (const ag of agents.values()) {
+      if (isOnline(ag)) out.push(ag);
     }
-    for (const [reqId, entry] of target.pending.entries()) {
+    return out;
+  }
+
+  function resolveTargetAgent(requestedAgentId) {
+    const id = String(requestedAgentId || '').trim();
+    if (id) {
+      const ag = agents.get(id);
+      if (!isOnline(ag)) {
+        throw Object.assign(new Error(`agente "${id}" desconectado`), { statusCode: 503 });
+      }
+      return ag;
+    }
+    const live = onlineAgents();
+    if (live.length === 0) {
+      throw Object.assign(new Error('ningún agente conectado'), { statusCode: 503 });
+    }
+    if (live.length === 1) {
+      return live[0];
+    }
+    throw Object.assign(
+      new Error('hay múltiples agentes conectados: enviá "agent_id" para indicar a cuál imprimir'),
+      { statusCode: 400 }
+    );
+  }
+
+  function teardownAgent(ag) {
+    if (!ag) return;
+    if (agents.get(ag.id) === ag) {
+      agents.delete(ag.id);
+    }
+    for (const [reqId, entry] of ag.pending.entries()) {
       clearTimeout(entry.timer);
       entry.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
-      target.pending.delete(reqId);
+      ag.pending.delete(reqId);
     }
-    while (waitQueue.length > 0) {
-      const q = waitQueue.shift();
+    while (ag.waitQueue.length > 0) {
+      const q = ag.waitQueue.shift();
       recordJob({ job_id: q.job.job_id, status: 'error', detail: 'agente desconectado', updated_at: Math.floor(Date.now() / 1000) });
       q.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
     }
     try {
-      target.socket.terminate();
+      ag.socket.terminate();
     } catch {
       // ignore
     }
   }
 
-  function drainQueue() {
-    if (!isAgentOnline()) return;
-    const currentAgent = agent;
+  function drainQueue(ag) {
+    if (!isOnline(ag)) return;
     while (
-      waitQueue.length > 0 &&
-      currentAgent.pending.size < opts.maxInflight &&
-      currentAgent.socket.bufferedAmount <= opts.maxBufferedBytes
+      ag.waitQueue.length > 0 &&
+      ag.pending.size < opts.maxInflight &&
+      ag.socket.bufferedAmount <= opts.maxBufferedBytes
     ) {
-      const item = waitQueue.shift();
-      sendOverWS(currentAgent, item.job, item.resolve, item.reject);
+      const item = ag.waitQueue.shift();
+      sendOverWS(ag, item.job, item.resolve, item.reject);
     }
   }
 
-  function sendOverWS(currentAgent, job, resolve, reject) {
+  function sendOverWS(ag, job, resolve, reject) {
     const reqId = randomId('req');
     const frame = JSON.stringify({ type: 'print_job', request_id: reqId, job });
 
     recordJob({
       job_id: job.job_id,
+      agent_id: ag.id,
       printer_alias: job.printer_alias || '(predeterminada)',
       source: job.source || 'web',
       status: 'sending',
@@ -149,69 +184,76 @@ export function createServer(customOpts = {}) {
     });
 
     const timer = setTimeout(() => {
-      currentAgent.pending.delete(reqId);
+      ag.pending.delete(reqId);
       recordJob({ job_id: job.job_id, status: 'error', detail: 'tiempo agotado', updated_at: Math.floor(Date.now() / 1000) });
       reject(Object.assign(new Error('tiempo de espera agotado'), { statusCode: 504 }));
-      drainQueue();
+      drainQueue(ag);
     }, opts.printTimeoutMs);
 
-    currentAgent.pending.set(reqId, { resolve, reject, timer, jobId: job.job_id });
+    ag.pending.set(reqId, { resolve, reject, timer, jobId: job.job_id });
 
-    currentAgent.socket.send(frame, (err) => {
+    ag.socket.send(frame, (err) => {
       if (err) {
         clearTimeout(timer);
-        currentAgent.pending.delete(reqId);
+        ag.pending.delete(reqId);
         recordJob({ job_id: job.job_id, status: 'error', detail: 'error de envío', updated_at: Math.floor(Date.now() / 1000) });
         reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
-        drainQueue();
+        drainQueue(ag);
       }
     });
   }
 
-  function dispatchPrint(job) {
-    if (!isAgentOnline()) {
+  function dispatchPrint(ag, job) {
+    if (!isOnline(ag)) {
       return Promise.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
     }
-    if (waitQueue.length >= opts.maxQueueSize) {
+    if (ag.waitQueue.length >= opts.maxQueueSize) {
       return Promise.reject(Object.assign(new Error('cola de impresión llena'), { statusCode: 503 }));
     }
     return new Promise((resolve, reject) => {
-      const currentAgent = agent;
-      if (
-        currentAgent.pending.size < opts.maxInflight &&
-        currentAgent.socket.bufferedAmount <= opts.maxBufferedBytes
-      ) {
-        sendOverWS(currentAgent, job, resolve, reject);
+      if (ag.pending.size < opts.maxInflight && ag.socket.bufferedAmount <= opts.maxBufferedBytes) {
+        sendOverWS(ag, job, resolve, reject);
       } else {
-        // Queue in FIFO order so no print job is dropped during bursts
         recordJob({
           job_id: job.job_id,
+          agent_id: ag.id,
           printer_alias: job.printer_alias || '(predeterminada)',
           source: job.source || 'web',
           status: 'queued',
-          detail: `En cola (#${waitQueue.length + 1})`,
+          detail: `En cola (#${ag.waitQueue.length + 1})`,
           updated_at: Math.floor(Date.now() / 1000),
         });
-        waitQueue.push({ job, resolve, reject });
+        ag.waitQueue.push({ job, resolve, reject });
       }
     });
   }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: opts.maxPayloadBytes });
 
-  wss.on('connection', (socket) => {
-    if (agent) teardownAgent(agent);
+  wss.on('connection', (socket, req) => {
+    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const agentId = String(
+      urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || 'default'
+    ).trim() || 'default';
 
-    const conn = {
+    const existing = agents.get(agentId);
+    if (existing) teardownAgent(existing);
+
+    const ag = {
+      id: agentId,
       socket,
       lastPongAt: Date.now(),
       connectedAt: Math.floor(Date.now() / 1000),
+      lanIP: '',
+      lanPort: 7777,
+      printers: [],
       pending: new Map(),
+      waitQueue: [],
     };
-    agent = conn;
+    agents.set(agentId, ag);
 
     socket.on('pong', () => {
-      conn.lastPongAt = Date.now();
+      ag.lastPongAt = Date.now();
     });
 
     socket.on('message', (rawBuf) => {
@@ -223,12 +265,13 @@ export function createServer(customOpts = {}) {
       }
 
       if (env.type === 'print_ack' && env.request_id) {
-        const entry = conn.pending.get(env.request_id);
+        const entry = ag.pending.get(env.request_id);
         if (entry) {
           clearTimeout(entry.timer);
-          conn.pending.delete(env.request_id);
+          ag.pending.delete(env.request_id);
           const ack = {
             request_id: env.request_id,
+            agent_id: ag.id,
             job_id: env.job_id || entry.jobId,
             status: env.status || 'error',
             error: env.error || '',
@@ -240,13 +283,13 @@ export function createServer(customOpts = {}) {
             updated_at: Math.floor(Date.now() / 1000),
           });
           entry.resolve(ack);
-          drainQueue();
+          drainQueue(ag);
         }
         return;
       }
 
       if (env.type === 'printer_status' && Array.isArray(env.printers)) {
-        const byAlias = new Map(printers.map((p) => [p.alias, p]));
+        const byAlias = new Map(ag.printers.map((p) => [p.alias, p]));
         for (const p of env.printers) {
           if (p && p.alias) {
             byAlias.set(p.alias, {
@@ -257,33 +300,32 @@ export function createServer(customOpts = {}) {
             });
           }
         }
-        printers = Array.from(byAlias.values());
+        ag.printers = Array.from(byAlias.values());
         return;
       }
 
       if (env.type === 'lan_info' && env.lan_ip) {
-        lanInfo = { ip: String(env.lan_ip), port: Number(env.lan_port || 7777) };
+        ag.lanIP = String(env.lan_ip);
+        ag.lanPort = Number(env.lan_port || 7777);
       }
     });
 
-    socket.on('close', () => teardownAgent(conn));
-    socket.on('error', () => teardownAgent(conn));
+    socket.on('close', () => teardownAgent(ag));
+    socket.on('error', () => teardownAgent(ag));
   });
 
   const heartbeat = setInterval(() => {
-    if (!agent) return;
-    if (Date.now() - agent.lastPongAt > opts.pongTimeoutMs) {
-      teardownAgent(agent);
-      return;
-    }
-    if (agent.socket.readyState === 1) {
-      try {
-        agent.socket.ping();
-      } catch {
-        teardownAgent(agent);
+    const now = Date.now();
+    for (const ag of agents.values()) {
+      if (now - ag.lastPongAt > opts.pongTimeoutMs || !isOnline(ag)) {
+        teardownAgent(ag);
+        continue;
       }
-    } else {
-      teardownAgent(agent);
+      try {
+        ag.socket.ping();
+      } catch {
+        teardownAgent(ag);
+      }
     }
   }, opts.pingIntervalMs);
   heartbeat.unref?.();
@@ -310,29 +352,92 @@ export function createServer(customOpts = {}) {
       return;
     }
 
+    // Auth status (public so UI knows whether to show Setup, Login, or Dashboard)
+    if (req.method === 'GET' && pathname === '/api/auth/status') {
+      const session = auth.verifyRequest(req);
+      sendJSON(res, 200, {
+        configured: auth.isConfigured(),
+        authenticated: Boolean(session),
+        email: session ? session.email : '',
+      });
+      return;
+    }
+
+    // First-time Superadmin Owner setup (only works once)
+    if (req.method === 'POST' && pathname === '/api/auth/setup') {
+      try {
+        const body = await readJSONBody(req, 16 * 1024);
+        const { email } = auth.setupOwner(body.email, body.password);
+        const cookie = auth.createSessionCookie(email, isHTTPSRequest(req));
+        sendJSON(res, 201, { status: 'configured', email }, { 'Set-Cookie': cookie });
+      } catch (err) {
+        const code = err.message.includes('ya está configurado') ? 409 : 400;
+        sendJSON(res, code, { error: err.message });
+      }
+      return;
+    }
+
+    // Superadmin Owner login
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
+      try {
+        const body = await readJSONBody(req, 16 * 1024);
+        const result = auth.verifyLogin(body.email, body.password);
+        if (!result) {
+          sendJSON(res, 401, { error: 'correo o contraseña incorrectos' });
+          return;
+        }
+        const cookie = auth.createSessionCookie(result.email, isHTTPSRequest(req));
+        sendJSON(res, 200, { status: 'ok', email: result.email }, { 'Set-Cookie': cookie });
+      } catch (err) {
+        sendJSON(res, 400, { error: err.message });
+      }
+      return;
+    }
+
+    // Superadmin logout
+    if (req.method === 'POST' && pathname === '/api/auth/logout') {
+      sendJSON(res, 200, { status: 'logged_out' }, { 'Set-Cookie': auth.clearSessionCookie() });
+      return;
+    }
+
     // Health check
     if (req.method === 'GET' && pathname === '/healthz') {
       const mem = process.memoryUsage();
       sendJSON(res, 200, {
         status: 'ok',
-        agent_online: isAgentOnline(),
+        agents_online: onlineAgents().length,
         rss_mb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
         uptime_s: Math.floor(process.uptime()),
       });
       return;
     }
 
-    // Live dashboard state
+    // Protected Superadmin live dashboard state
     if (req.method === 'GET' && pathname === '/api/live') {
+      const session = auth.verifyRequest(req);
+      if (!session) {
+        sendJSON(res, 401, { error: 'iniciá sesión como dueño' });
+        return;
+      }
       const mem = process.memoryUsage();
-      const activeSending = agent ? agent.pending.size : 0;
+      const liveList = onlineAgents().map((ag) => ({
+        agent_id: ag.id,
+        lan_ip: ag.lanIP,
+        lan_url: ag.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
+        printers: ag.printers,
+        sending_count: ag.pending.size,
+        queued_count: ag.waitQueue.length,
+        connected_at: ag.connectedAt,
+      }));
+      const totalSending = liveList.reduce((acc, a) => acc + a.sending_count, 0);
+      const totalQueued = liveList.reduce((acc, a) => acc + a.queued_count, 0);
+
       sendJSON(res, 200, {
-        agent_online: isAgentOnline(),
-        sending_count: activeSending,
-        queued_count: waitQueue.length,
-        lan_ip: lanInfo.ip,
-        lan_url: lanInfo.ip ? `http://${lanInfo.ip}:${lanInfo.port}` : '',
-        printers,
+        owner_email: session.email,
+        agents_online: liveList.length,
+        agents: liveList,
+        sending_count: totalSending,
+        queued_count: totalQueued,
         recent_jobs: recentJobs,
         rss_mb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
         uptime_s: Math.floor(process.uptime()),
@@ -340,29 +445,78 @@ export function createServer(customOpts = {}) {
       return;
     }
 
-    // Public printers list
+    // Protected Superadmin quick test print
+    if (req.method === 'POST' && pathname === '/api/test-print') {
+      if (!auth.verifyRequest(req)) {
+        sendJSON(res, 401, { error: 'iniciá sesión como dueño' });
+        return;
+      }
+      let body = {};
+      try {
+        body = await readJSONBody(req, 64 * 1024);
+      } catch {
+        // ignore
+      }
+      try {
+        const ag = resolveTargetAgent(body.agent_id);
+        const job = {
+          job_id: randomId('test'),
+          printer_alias: String(body.printer_alias || '').trim(),
+          format: 'escpos_text',
+          payload: `==============================\n      ADEPRINT v6.0 CLOUD\n==============================\nAgente: ${ag.id}\nFecha:  ${new Date().toISOString()}\nEstado: OK\n==============================\n`,
+          cut: true,
+          source: 'superadmin',
+        };
+        const ack = await dispatchPrint(ag, job);
+        sendJSON(res, 200, ack);
+      } catch (err) {
+        sendJSON(res, err.statusCode || 503, { error: err.message });
+      }
+      return;
+    }
+
+    // Open printers listing (optional ?agent_id=...)
     if (req.method === 'GET' && pathname === '/printers') {
+      const reqAgentId = urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || '';
+      if (reqAgentId) {
+        const ag = agents.get(String(reqAgentId).trim());
+        sendJSON(res, 200, {
+          agent_id: reqAgentId,
+          online: isOnline(ag),
+          lan_ip: ag?.lanIP || '',
+          lan_url: ag?.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
+          printers: ag?.printers || [],
+        });
+        return;
+      }
+      const live = onlineAgents();
       sendJSON(res, 200, {
-        online: isAgentOnline(),
-        lan_ip: lanInfo.ip,
-        lan_url: lanInfo.ip ? `http://${lanInfo.ip}:${lanInfo.port}` : '',
-        printers,
+        online: live.length > 0,
+        agents: live.map((ag) => ({
+          agent_id: ag.id,
+          lan_ip: ag.lanIP,
+          lan_url: ag.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
+          printers: ag.printers,
+        })),
       });
       return;
     }
 
     // Compatibility LAN info endpoint for POS SDK
     if (req.method === 'GET' && pathname === '/api/branch/lan-info') {
+      const reqAgentId = urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || '';
+      const ag = reqAgentId ? agents.get(String(reqAgentId).trim()) : onlineAgents()[0];
       sendJSON(res, 200, {
-        online: isAgentOnline(),
-        lan_ip: lanInfo.ip,
-        lan_port: lanInfo.port,
-        lan_url: lanInfo.ip ? `http://${lanInfo.ip}:${lanInfo.port}` : '',
+        agent_id: ag?.id || '',
+        online: isOnline(ag),
+        lan_ip: ag?.lanIP || '',
+        lan_port: ag?.lanPort || 7777,
+        lan_url: ag?.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
       });
       return;
     }
 
-    // Smart open-access POST /print (PDF URL, Image URL, Base64, Text -> Agent)
+    // Smart open-access POST /print routed strictly to target agent_id
     if (req.method === 'POST' && pathname === '/print') {
       let body;
       try {
@@ -377,6 +531,14 @@ export function createServer(customOpts = {}) {
         return;
       }
 
+      let ag;
+      try {
+        ag = resolveTargetAgent(body.agent_id || req.headers['x-agent-id']);
+      } catch (err) {
+        sendJSON(res, err.statusCode || 503, { error: err.message });
+        return;
+      }
+
       const job = {
         ...body,
         job_id: body.job_id || randomId('job'),
@@ -385,37 +547,11 @@ export function createServer(customOpts = {}) {
       };
 
       try {
-        const ack = await dispatchPrint(job);
+        const ack = await dispatchPrint(ag, job);
         const code = ack.status === 'error' || ack.status === 'expired' ? 422 : 200;
         sendJSON(res, code, ack);
       } catch (err) {
         sendJSON(res, err.statusCode || 502, { error: err.message });
-      }
-      return;
-    }
-
-    // Quick test print from Server UI
-    if (req.method === 'POST' && pathname === '/api/test-print') {
-      let body = {};
-      try {
-        body = await readJSONBody(req, 64 * 1024);
-      } catch {
-        // ignore
-      }
-      const alias = String(body.printer_alias || '').trim();
-      const job = {
-        job_id: randomId('test'),
-        printer_alias: alias,
-        format: 'escpos_text',
-        payload: `==============================\n      ADEPRINT v6.0 CLOUD\n==============================\nPrueba enviada desde servidor\nFecha: ${new Date().toISOString()}\nEstado: OK\n==============================\n`,
-        cut: true,
-        source: 'server_test',
-      };
-      try {
-        const ack = await dispatchPrint(job);
-        sendJSON(res, 200, ack);
-      } catch (err) {
-        sendJSON(res, err.statusCode || 503, { error: err.message });
       }
       return;
     }
@@ -442,7 +578,9 @@ export function createServer(customOpts = {}) {
 
   async function close() {
     clearInterval(heartbeat);
-    if (agent) teardownAgent(agent);
+    for (const ag of agents.values()) {
+      teardownAgent(ag);
+    }
     wss.close();
     await new Promise((resolve) => server.close(resolve));
   }

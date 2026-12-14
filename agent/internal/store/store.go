@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,6 +155,22 @@ func (s *Store) GetState(_ context.Context, key string) (string, bool, error) {
 	defer s.mu.RUnlock()
 	v, ok := s.state[key]
 	return v, ok, nil
+}
+
+// GetOrCreateAgentID returns the persistent unique agent_id (e.g. ag_7f3a9c12)
+// stored in config.json, creating it once on first run.
+func (s *Store) GetOrCreateAgentID(_ context.Context) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id := s.state["agent_id"]; id != "" {
+		return id
+	}
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	id := "ag_" + hex.EncodeToString(b[:])
+	s.state["agent_id"] = id
+	_ = s.saveLocked()
+	return id
 }
 
 func (s *Store) UpsertPrinterMapping(_ context.Context, m PrinterMapping) error {

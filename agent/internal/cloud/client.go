@@ -116,12 +116,14 @@ func (c *Client) RunWebSocketLoop(ctx context.Context) {
 }
 
 func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string) error {
-	wsURL, err := toWebSocketURL(relayURL)
+	agentID := c.store.GetOrCreateAgentID(ctx)
+	wsURL, err := toWebSocketURL(relayURL, agentID)
 	if err != nil {
 		return err
 	}
 
 	hdr := http.Header{}
+	hdr.Set("X-Agent-ID", agentID)
 	if apiKey != "" {
 		hdr.Set("X-API-Key", apiKey)
 	}
@@ -242,7 +244,7 @@ func (c *Client) writeWSJSON(v any) error {
 	return c.wsConn.WriteJSON(v)
 }
 
-func toWebSocketURL(httpURL string) (string, error) {
+func toWebSocketURL(httpURL, agentID string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(httpURL))
 	if err != nil {
 		return "", err
@@ -257,5 +259,10 @@ func toWebSocketURL(httpURL string) (string, error) {
 		u.Scheme = "wss"
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/ws"
+	if agentID != "" {
+		q := u.Query()
+		q.Set("agent_id", agentID)
+		u.RawQuery = q.Encode()
+	}
 	return u.String(), nil
 }

@@ -305,6 +305,7 @@ func (s *Server) handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
+		"agent_id":          s.store.GetOrCreateAgentID(ctx),
 		"lan_ip":            lanIP,
 		"lan_url":           lanURL,
 		"relay_url":         relayURL,

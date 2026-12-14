@@ -4,14 +4,48 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AdePrint</title>
-  <link rel="icon" type="image/png" href="/ui/logo.png?v=6" />
-  <link rel="stylesheet" href="/ui/styles.css?v=6" />
+  <link rel="icon" type="image/png" href="/ui/logo.png?v=7" />
+  <link rel="stylesheet" href="/ui/styles.css?v=7" />
 </head>
 <body>
-  <div class="shell">
+  <!-- AUTH SCREEN: First-time Owner Setup OR Login -->
+  <div class="auth-wrap hidden" id="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="/ui/logo.png?v=7" alt="AdePrint" class="auth-logo" />
+        <div>
+          <div class="brand-name">AdePrint</div>
+          <div class="brand-sub mono">v6.0 · Superadmin</div>
+        </div>
+      </div>
+
+      <h1 class="auth-title" id="auth-title">Configurar dueño</h1>
+      <p class="auth-sub" id="auth-sub">Primera vez: creá tu correo y contraseña de dueño. Se guardan cifrados en el servidor.</p>
+
+      <form id="auth-form" class="auth-form">
+        <label class="field">
+          <span>Correo electrónico</span>
+          <input type="email" id="auth-email" placeholder="tu@correo.com" autocomplete="email" required />
+        </label>
+        <label class="field">
+          <span>Contraseña</span>
+          <input type="password" id="auth-password" placeholder="Mínimo 6 caracteres" autocomplete="current-password" minlength="6" required />
+        </label>
+        <label class="field hidden" id="confirm-wrap">
+          <span>Confirmar contraseña</span>
+          <input type="password" id="auth-confirm" placeholder="Repetí tu contraseña" autocomplete="new-password" />
+        </label>
+        <div class="auth-err hidden" id="auth-err"></div>
+        <button type="submit" class="btn dark full" id="auth-submit">Guardar y entrar</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN SUPERADMIN DASHBOARD -->
+  <div class="shell hidden" id="dashboard-screen">
     <header class="topbar">
       <div class="brand">
-        <img src="/ui/logo.png" alt="AdePrint" class="brand-logo" />
+        <img src="/ui/logo.png?v=7" alt="AdePrint" class="brand-logo" />
         <div>
           <div class="brand-name">AdePrint</div>
           <div class="brand-sub mono">v6.0</div>
@@ -21,20 +55,22 @@
       <div class="top-pills">
         <span class="pill" id="top-agent-pill">
           <span class="dot" id="top-agent-dot"></span>
-          <span id="top-agent-text">Esperando agente</span>
+          <span id="top-agent-text">Esperando agentes</span>
         </span>
         <span class="pill mono muted-pill" id="top-ram">— MB</span>
+        <span class="pill muted-pill" id="owner-email-pill">—</span>
+        <button type="button" class="btn light sm" id="logout-btn">Salir</button>
       </div>
     </header>
 
-    <!-- Live Flow Hub (identical aesthetic to AdePrint v6.0 Agent) -->
+    <!-- Live Multi-Agent Flow Hub -->
     <section class="topology-card">
       <div class="flow-grid">
         <!-- Left: Incoming Print Requests -->
-        <div class="flow-box" id="box-incoming">
+        <div class="flow-box">
           <div class="box-label">ENTRADA</div>
           <div class="box-title" id="incoming-title">Listo para recibir</div>
-          <div class="box-meta" id="incoming-meta">Acceso libre · PDF, Imagen, URL o Texto</div>
+          <div class="box-meta">Enviá <code>agent_id</code> + <code>printer_alias</code> + PDF, Imagen, URL o Texto</div>
           <div class="endpoint-box">
             <span class="mono" id="endpoint-url">POST /print</span>
             <button type="button" class="btn light sm" id="copy-endpoint-btn">Copiar</button>
@@ -42,25 +78,25 @@
         </div>
 
         <!-- Center: AdePrint Server Hub -->
-        <div class="hub-card" id="hub-card">
-          <div class="hub-top-pill" id="hub-state-pill">
+        <div class="hub-card">
+          <div class="hub-top-pill">
             <span class="dot" id="hub-dot"></span>
             <span id="hub-state-text">En espera</span>
           </div>
           <div class="hub-logo-wrap">
-            <img src="/ui/logo.png" alt="AdePrint" class="hub-logo" />
+            <img src="/ui/logo.png?v=7" alt="AdePrint" class="hub-logo" />
           </div>
           <div class="hub-title">AdePrint</div>
-          <div class="hub-sub mono" id="hub-lan">—</div>
+          <div class="hub-sub mono" id="hub-agents-count">0 agentes en línea</div>
         </div>
 
-        <!-- Right: Connected Agent & Printers -->
+        <!-- Right: Connected Agents & Printers -->
         <div class="flow-box">
           <div class="box-head">
-            <span class="box-label">AGENTE &amp; IMPRESORAS</span>
-            <button type="button" class="btn dark sm" id="test-print-btn" disabled>Probar</button>
+            <span class="box-label">AGENTES CONECTADOS</span>
+            <span class="mono muted-sm" id="agents-badge">0</span>
           </div>
-          <div class="printers-list" id="printers-list">
+          <div class="agents-list" id="agents-list">
             <div class="empty-inline">Ningún agente conectado</div>
           </div>
         </div>
@@ -78,13 +114,14 @@
           <thead>
             <tr>
               <th>Trabajo / ID</th>
+              <th>Agente</th>
               <th>Impresora</th>
               <th>Origen</th>
               <th>Estado</th>
             </tr>
           </thead>
           <tbody id="jobs-body">
-            <tr><td colspan="4" class="empty">Sin impresiones recientes</td></tr>
+            <tr><td colspan="5" class="empty">Sin impresiones recientes</td></tr>
           </tbody>
         </table>
       </div>
@@ -92,6 +129,6 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/ui/app.js?v=6"></script>
+  <script src="/ui/app.js?v=7"></script>
 </body>
 </html>

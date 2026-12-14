@@ -836,6 +836,10 @@ async function loadStatus() {
         const shortLan = state.lanUrl.replace(/^https?:\/\//, "");
         document.getElementById("sidebar-lan").textContent = shortLan;
         document.getElementById("hub-lan-ip").textContent = shortLan;
+        if (s.agent_id) {
+            const idEl = document.getElementById("hub-agent-id");
+            if (idEl) idEl.textContent = s.agent_id;
+        }
         document.getElementById("settings-lan-url").textContent = state.lanUrl;
         document.getElementById("token-status").textContent = state.hasToken
             ? "Token guardado"
