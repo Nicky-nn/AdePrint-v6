@@ -33,6 +33,10 @@
           <span class="nav-ico" data-icon="settings"></span>
           <span>Configuración</span>
         </button>
+        <button type="button" class="nav-item" data-view="docs">
+          <span class="nav-ico" data-icon="code"></span>
+          <span>API / Integración</span>
+        </button>
       </nav>
 
       <div class="sidebar-foot">
@@ -247,6 +251,59 @@
                 <button type="submit" class="btn dark">Guardar y conectar</button>
               </div>
             </form>
+
+            <!-- Decoded Token Account Info -->
+            <div class="account-box hidden" id="token-account-box">
+              <div class="account-row"><span>Cuenta</span><strong id="acc-name">—</strong></div>
+              <div class="account-row"><span>Correo</span><span class="mono" id="acc-email">—</span></div>
+              <div class="account-row"><span>Equipos</span><span class="mono" id="acc-devices">—</span></div>
+              <div class="account-row"><span>Impresoras</span><span class="mono" id="acc-printers">—</span></div>
+              <div class="account-row"><span>Vigencia</span><span class="mono" id="acc-exp">—</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: API / INTEGRACIÓN (Documentación para desarrolladores) -->
+      <section class="view" id="view-docs">
+        <header class="page-head">
+          <div>
+            <h1>API / Integración</h1>
+            <p class="page-sub">Guía lista para copiar y pegar en tu sistema web o POS (con los datos reales de este agente).</p>
+          </div>
+        </header>
+
+        <div class="docs-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>Datos de este agente</h2>
+              <span class="mini-pill ok">En vivo</span>
+            </div>
+            <div class="account-box">
+              <div class="account-row"><span>Agent ID (para nube)</span><code class="mono" id="doc-agent-id">—</code></div>
+              <div class="account-row"><span>Endpoint Local (misma PC)</span><code class="mono">https://adeprint.localhost/print</code></div>
+              <div class="account-row"><span>Endpoint Red LAN</span><code class="mono" id="doc-lan-endpoint">—</code></div>
+              <div class="account-row"><span>Endpoint Nube (Fallback)</span><code class="mono" id="doc-cloud-endpoint">—</code></div>
+              <div class="account-row"><span>Listar impresoras</span><code class="mono">GET /printers</code></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>1. Imprimir PDF / Imagen por URL (Recomendado)</h2>
+              <button type="button" class="btn light sm" id="copy-doc-smart">Copiar</button>
+            </div>
+            <p class="card-note">Un único endpoint inteligente: detecta automáticamente si enviás URL de PDF, imagen, base64 o texto plano, ajusta al ancho en mm y corta el papel.</p>
+            <pre class="code-block mono" id="doc-code-smart"></pre>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>2. Función híbrida lista (LAN primero &rarr; Fallback Nube)</h2>
+              <button type="button" class="btn light sm" id="copy-doc-hybrid">Copiar</button>
+            </div>
+            <p class="card-note">Pegá esta función en tu frontend (React, Vue, Laravel, etc.): intenta primero local/LAN en 2 ms y si el navegador/Safari bloquea LAN, cae automático al servidor nube.</p>
+            <pre class="code-block mono" id="doc-code-hybrid"></pre>
           </div>
         </div>
       </section>

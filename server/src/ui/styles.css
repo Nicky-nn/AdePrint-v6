@@ -680,6 +680,18 @@ code {
 }
 .via-pill.lan { background: var(--ok-soft); border-color: #bbf7d0; color: #15803d; }
 
+.code-block {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--dark);
+  color: #e5e7eb;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+}
+
 .toast {
   position: fixed;
   right: 22px;

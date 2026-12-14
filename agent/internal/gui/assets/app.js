@@ -21,6 +21,7 @@ const ICONS = {
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>',
     play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>',
     link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+    code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
 };
 
@@ -623,6 +624,19 @@ document
         }
     });
 
+document.getElementById("copy-doc-smart").addEventListener("click", async () => {
+    try {
+        await navigator.clipboard.writeText(document.getElementById("doc-code-smart").textContent);
+        showToast("Ejemplo copiado");
+    } catch {}
+});
+document.getElementById("copy-doc-hybrid").addEventListener("click", async () => {
+    try {
+        await navigator.clipboard.writeText(document.getElementById("doc-code-hybrid").textContent);
+        showToast("Función híbrida copiada");
+    } catch {}
+});
+
 // Right-Click Context Menu for Printers
 const ctxMenu = document.getElementById("printer-context-menu");
 
@@ -842,8 +856,69 @@ async function loadStatus() {
         }
         document.getElementById("settings-lan-url").textContent = state.lanUrl;
         document.getElementById("token-status").textContent = state.hasToken
-            ? "Token guardado"
+            ? "Token activo"
             : "Sin token";
+
+        const accBox = document.getElementById("token-account-box");
+        const acc = s.account || {};
+        if (state.hasToken && (acc.email || acc.name || acc.max_devices)) {
+            accBox.classList.remove("hidden");
+            document.getElementById("acc-name").textContent = acc.name || "Cuenta vinculada";
+            document.getElementById("acc-email").textContent = acc.email || "—";
+            document.getElementById("acc-devices").textContent = acc.max_devices
+                ? `${state.stations.length} / ${acc.max_devices}`
+                : `${state.stations.length} (ilimitado)`;
+            document.getElementById("acc-printers").textContent = acc.max_printers
+                ? `${state.printers.length} / ${acc.max_printers}`
+                : `${state.printers.length} (ilimitado)`;
+            document.getElementById("acc-exp").textContent = acc.expires_at
+                ? new Date(acc.expires_at * 1000).toLocaleDateString()
+                : "Sin vencimiento";
+        } else {
+            accBox.classList.add("hidden");
+        }
+
+        // Populate live API / Integration docs with this agent's real values
+        const agentId = s.agent_id || "ag_...";
+        const cloudBase = s.relay_url || "https://adeprint.lynz.shop";
+        const firstPrinter = (state.printers[0] && state.printers[0].alias) ? state.printers[0].alias : "impresora_1";
+        document.getElementById("doc-agent-id").textContent = agentId;
+        document.getElementById("doc-lan-endpoint").textContent = `${state.lanUrl}/print`;
+        document.getElementById("doc-cloud-endpoint").textContent = `${cloudBase}/print`;
+
+        const smartCode = `// Imprimir PDF por URL (también acepta imagen URL, base64 o texto)
+await fetch('${cloudBase}/print', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    agent_id: '${agentId}',
+    printer_alias: '${firstPrinter}',
+    url: 'https://tu-sistema.com/factura.pdf'
+  })
+});`;
+
+        const hybridCode = `async function imprimirAdePrint({ printer_alias = '${firstPrinter}', url, payload }) {
+  const body = JSON.stringify({ agent_id: '${agentId}', printer_alias, url, payload });
+  const headers = { 'Content-Type': 'application/json' };
+
+  // 1. Misma PC (2 ms, sin internet)
+  try {
+    const r = await fetch('http://127.0.0.1:7777/print', { method: 'POST', headers, body, signal: AbortSignal.timeout(700) });
+    if (r.ok) return await r.json();
+  } catch {}
+
+  // 2. Red LAN directa (Chrome/Edge en misma Wi-Fi)
+  try {
+    const r = await fetch('${state.lanUrl}/print', { method: 'POST', targetAddressSpace: 'local', headers, body, signal: AbortSignal.timeout(1500) });
+    if (r.ok) return await r.json();
+  } catch {}
+
+  // 3. Fallback Nube (Safari, iPhone, 4G)
+  const r = await fetch('${cloudBase}/print', { method: 'POST', headers, body });
+  return await r.json();
+}`;
+        document.getElementById("doc-code-smart").textContent = smartCode;
+        document.getElementById("doc-code-hybrid").textContent = hybridCode;
 
         const updateCloudPill = (el) => {
             if (state.cloudConnected) {

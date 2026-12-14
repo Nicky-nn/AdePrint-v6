@@ -29,8 +29,10 @@ type wsEnvelope struct {
 	LanIP       string                  `json:"lan_ip,omitempty"`
 	LanPort     int                     `json:"lan_port,omitempty"`
 	UserName    string                  `json:"user_name,omitempty"`
+	UserEmail   string                  `json:"user_email,omitempty"`
 	MaxDevices  int                     `json:"max_devices,omitempty"`
 	MaxPrinters int                     `json:"max_printers,omitempty"`
+	ExpiresAt   int64                   `json:"expires_at,omitempty"`
 	Report      *printer.JobReport      `json:"report,omitempty"`
 }
 
@@ -203,11 +205,17 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 			if env.UserName != "" {
 				_ = c.store.SetState(ctx, "owner_name", env.UserName)
 			}
+			if env.UserEmail != "" {
+				_ = c.store.SetState(ctx, "owner_email", env.UserEmail)
+			}
 			if env.MaxDevices > 0 {
 				_ = c.store.SetState(ctx, "max_devices", strconv.Itoa(env.MaxDevices))
 			}
 			if env.MaxPrinters > 0 {
 				_ = c.store.SetState(ctx, "max_printers", strconv.Itoa(env.MaxPrinters))
+			}
+			if env.ExpiresAt > 0 {
+				_ = c.store.SetState(ctx, "expires_at", strconv.FormatInt(env.ExpiresAt, 10))
 			}
 			log.Printf("[cloud-ws] authenticated as %s (max_devices=%d, max_printers=%d)", env.UserName, env.MaxDevices, env.MaxPrinters)
 			continue

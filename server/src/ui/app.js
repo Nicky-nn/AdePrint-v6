@@ -126,6 +126,13 @@ document.getElementById('copy-my-token-btn').addEventListener('click', async () 
   }
 });
 
+document.getElementById('copy-server-api-btn').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById('server-api-example').textContent);
+    showToast('Ejemplo API copiado');
+  } catch {}
+});
+
 // User Creation Modal
 const userModal = document.getElementById('user-modal');
 function openUserModal() {
@@ -342,6 +349,24 @@ async function loadLive() {
 
     const agentsWrap = document.getElementById('agents-list');
     const agents = data.agents || [];
+    const sampleAgent = agents[0]?.agent_id || 'TU_AGENT_ID';
+    const samplePrinter = agents[0]?.printers?.[0]?.alias || 'impresora_1';
+    const apiExampleEl = document.getElementById('server-api-example');
+    if (apiExampleEl) {
+      apiExampleEl.textContent = `// 1. Imprimir PDF / Imagen por URL (o texto en "payload")
+await fetch('${endpointUrl}', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    agent_id: '${sampleAgent}',
+    printer_alias: '${samplePrinter}',
+    url: 'https://tu-sistema.com/documento.pdf'
+  })
+});
+
+// 2. Consultar impresoras disponibles del agente
+// GET ${location.origin}/printers?agent_id=${sampleAgent}`;
+    }
     if (!agents.length) {
       agentsWrap.innerHTML = '<div class="empty-inline">Ningún agente conectado</div>';
     } else {

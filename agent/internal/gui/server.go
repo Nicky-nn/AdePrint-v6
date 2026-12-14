@@ -312,6 +312,33 @@ func (s *Server) handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 		lastScanUnix = lastScan.Unix()
 	}
 
+	ownerName, _, _ := s.store.GetState(ctx, "owner_name")
+	ownerEmail, _, _ := s.store.GetState(ctx, "owner_email")
+	maxDevStr, _, _ := s.store.GetState(ctx, "max_devices")
+	maxPrnStr, _, _ := s.store.GetState(ctx, "max_printers")
+	expStr, _, _ := s.store.GetState(ctx, "expires_at")
+	maxDev, _ := strconv.Atoi(maxDevStr)
+	maxPrn, _ := strconv.Atoi(maxPrnStr)
+	expAt, _ := strconv.ParseInt(expStr, 10, 64)
+
+	// Also decode claims directly from adp.<payload>.<sig> token if present
+	if apiKey != "" {
+		if claims, ok := parseTokenClaims(apiKey); ok {
+			if ownerEmail == "" {
+				ownerEmail = claims.Email
+			}
+			if maxDev == 0 {
+				maxDev = claims.MaxDevices
+			}
+			if maxPrn == 0 {
+				maxPrn = claims.MaxPrinters
+			}
+			if expAt == 0 {
+				expAt = claims.Exp
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"agent_id":          s.store.GetOrCreateAgentID(ctx),
 		"lan_ip":            lanIP,
@@ -319,6 +346,13 @@ func (s *Server) handleLocalStatus(w http.ResponseWriter, r *http.Request) {
 		"relay_url":         relayURL,
 		"has_token":         apiKey != "",
 		"cloud_connected":   s.cloud.IsConnected(),
+		"account": map[string]any{
+			"name":         ownerName,
+			"email":        ownerEmail,
+			"max_devices":  maxDev,
+			"max_printers": maxPrn,
+			"expires_at":   expAt,
+		},
 		"printers":          printers,
 		"detected_printers": detected,
 		"scanning":          scanning,
@@ -349,6 +383,18 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.SetState(ctx, "relay_url", relayURL)
 	if token != "" {
 		_ = s.store.SetState(ctx, "api_key", token)
+		if claims, ok := parseTokenClaims(token); ok {
+			if claims.Email != "" {
+				_ = s.store.SetState(ctx, "owner_email", claims.Email)
+			}
+			if claims.MaxDevices > 0 {
+				_ = s.store.SetState(ctx, "max_devices", strconv.Itoa(claims.MaxDevices))
+			}
+			if claims.MaxPrinters > 0 {
+				_ = s.store.SetState(ctx, "max_printers", strconv.Itoa(claims.MaxPrinters))
+			}
+			_ = s.store.SetState(ctx, "expires_at", strconv.FormatInt(claims.Exp, 10))
+		}
 	}
 
 	s.cloud.Reconnect()
@@ -937,6 +983,30 @@ func isLoopbackRequest(r *http.Request) bool {
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+type tokenClaims struct {
+	UID         string `json:"uid"`
+	Email       string `json:"email"`
+	MaxDevices  int    `json:"max_devices"`
+	MaxPrinters int    `json:"max_printers"`
+	Exp         int64  `json:"exp"`
+}
+
+func parseTokenClaims(rawToken string) (tokenClaims, bool) {
+	parts := strings.Split(strings.TrimSpace(rawToken), ".")
+	if len(parts) != 3 || parts[0] != "adp" {
+		return tokenClaims{}, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return tokenClaims{}, false
+	}
+	var c tokenClaims
+	if err := json.Unmarshal(b, &c); err != nil {
+		return tokenClaims{}, false
+	}
+	return c, true
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

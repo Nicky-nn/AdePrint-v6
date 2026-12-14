@@ -318,6 +318,7 @@ export function createServer(customOpts = {}) {
           user_email: verifiedUser.email,
           max_devices: verifiedUser.max_devices,
           max_printers: verifiedUser.max_printers,
+          expires_at: verifiedUser.expires_at || 0,
         }));
       } catch {
         // ignore
