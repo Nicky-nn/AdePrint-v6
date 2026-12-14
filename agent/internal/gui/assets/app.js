@@ -631,7 +631,7 @@ document.getElementById("copy-doc-smart").addEventListener("click", async () => 
     } catch {}
 });
 
-let agentDocLang = "sdk";
+let agentDocLang = "js";
 let agentSnippets = {};
 
 document.querySelectorAll("#agent-lang-tabs .lang-tab").forEach((btn) => {
@@ -895,22 +895,9 @@ async function loadStatus() {
         document.getElementById("doc-lan-endpoint").textContent = `${state.lanUrl}/print`;
         document.getElementById("doc-cloud-endpoint").textContent = hasCloud ? `${cloudBase}/print` : "No configurado (Solo LAN)";
 
-        const sdkSrc = hasCloud ? `${cloudBase}/sdk.js` : `${state.lanUrl}/sdk.js`;
         const printEndpoint = hasCloud ? `${cloudBase}/print` : `${state.lanUrl}/print`;
-        const initLines = hasCloud
-            ? `  AdePrint.init({\n    lanUrl: '${state.lanUrl}',\n    relayUrl: '${cloudBase}',\n    agentId: '${agentId}'\n  });`
-            : `  AdePrint.init({\n    lanUrl: '${state.lanUrl}'\n  });`;
 
         agentSnippets = {
-            sdk: `<script src="${sdkSrc}"></script>
-<script>
-${initLines}
-
-  await AdePrint.print({
-    printer: '${firstPrinter}',
-    url: 'https://tu-sistema.com/documento.pdf'
-  });
-</script>`,
             js: `await fetch('${printEndpoint}', {
   method: 'POST',${hasCloud ? "" : "\n  targetAddressSpace: 'local',"}
   headers: { 'Content-Type': 'application/json' },
@@ -938,7 +925,10 @@ requests.post('${printEndpoint}', json={${hasCloud ? `\n    'agent_id': '${agent
 })`,
             curl: `curl -X POST ${printEndpoint} \\
   -H "Content-Type: application/json" \\
-  -d '{${hasCloud ? `"agent_id":"${agentId}",` : ""}"printer_alias":"${firstPrinter}","url":"https://tu-sistema.com/documento.pdf"}'`
+  -d '{${hasCloud ? `"agent_id":"${agentId}",` : ""}"printer_alias":"${firstPrinter}","url":"https://tu-sistema.com/documento.pdf"}'`,
+            pdf_file: `curl -X POST ${state.lanUrl}/print \\
+  -F "printer_alias=${firstPrinter}" \\
+  -F "file=@documento.pdf"`
         };
         document.getElementById("doc-code-smart").textContent = agentSnippets[agentDocLang];
 

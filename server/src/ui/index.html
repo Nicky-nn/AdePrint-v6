@@ -4,8 +4,8 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>AdePrint Server</title>
-        <link rel="icon" type="image/png" href="/ui/logo.png?v=14" />
-        <link rel="stylesheet" href="/ui/styles.css?v=14" />
+        <link rel="icon" type="image/png" href="/ui/logo.png?v=16" />
+        <link rel="stylesheet" href="/ui/styles.css?v=16" />
     </head>
     <body>
         <!-- AUTH SCREEN: First-time Setup OR Login -->
@@ -190,6 +190,28 @@
                 </div>
             </section>
 
+            <!-- Quick Print Input (PDF URL, Image URL, or Text) -->
+            <section class="card" style="margin-bottom:18px;">
+                <div class="card-head">
+                    <div>
+                        <h2>Impresión rápida</h2>
+                        <span class="muted-sm">Pegá una URL de PDF, imagen o escribí texto libre para enviar al agente.</span>
+                    </div>
+                </div>
+                <form id="quick-print-form" class="quick-print-row">
+                    <select id="qp-agent" class="qp-select" aria-label="Agente"></select>
+                    <input
+                        type="text"
+                        id="qp-input"
+                        class="qp-input"
+                        placeholder="https://.../documento.pdf  o texto a imprimir..."
+                        autocomplete="off"
+                        required
+                    />
+                    <button type="submit" class="btn dark" id="qp-btn">Imprimir</button>
+                </form>
+            </section>
+
             <!-- Chart & Summary Metrics -->
             <section class="card" style="margin-bottom: 18px">
                 <div class="card-head">
@@ -297,14 +319,13 @@
             <section class="card" style="margin-top:18px;">
                 <div class="card-head">
                     <div>
-                        <h2>Integración API</h2>
-                        <span class="muted-sm">El SDK maneja automáticamente Local &rarr; LAN &rarr; Nube. También podés llamar directo a <code>POST /print</code> desde cualquier lenguaje.</span>
+                        <h2>POST /print</h2>
+                        <span class="muted-sm">API HTTP universal. Acepta URL de PDF/imagen, base64 o texto plano.</span>
                     </div>
                     <button type="button" class="btn light sm" id="copy-server-api-btn">Copiar</button>
                 </div>
                 <div class="lang-tabs" id="server-lang-tabs">
-                    <button type="button" class="lang-tab active" data-lang="sdk">JS (SDK)</button>
-                    <button type="button" class="lang-tab" data-lang="js">JS (fetch)</button>
+                    <button type="button" class="lang-tab active" data-lang="js">JavaScript</button>
                     <button type="button" class="lang-tab" data-lang="php">PHP</button>
                     <button type="button" class="lang-tab" data-lang="python">Python</button>
                     <button type="button" class="lang-tab" data-lang="curl">cURL</button>
@@ -417,6 +438,6 @@
         </div>
 
         <div id="toast" class="toast hidden" role="status"></div>
-        <script src="/ui/app.js?v=14"></script>
+        <script src="/ui/app.js?v=16"></script>
     </body>
 </html>

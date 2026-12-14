@@ -4,7 +4,7 @@ document.getElementById('endpoint-url').textContent = endpointUrl;
 let authMode = 'login'; // 'setup' | 'login'
 let pollTimer = null;
 let myToken = '';
-let serverDocLang = 'sdk';
+let serverDocLang = 'js';
 let serverSnippets = {};
 
 document.querySelectorAll('#server-lang-tabs .lang-tab').forEach((btn) => {
@@ -143,6 +143,38 @@ document.getElementById('copy-server-api-btn').addEventListener('click', async (
     await navigator.clipboard.writeText(document.getElementById('server-api-example').textContent);
     showToast('Ejemplo API copiado');
   } catch {}
+});
+
+document.getElementById('quick-print-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const agentId = document.getElementById('qp-agent').value;
+  const raw = document.getElementById('qp-input').value.trim();
+  const btn = document.getElementById('qp-btn');
+  if (!raw) return;
+
+  btn.disabled = true;
+  btn.textContent = 'Enviando...';
+  try {
+    const isURL = raw.startsWith('http://') || raw.startsWith('https://');
+    const body = isURL ? { url: raw } : { payload: raw + '\n' };
+    if (agentId) body.agent_id = agentId;
+
+    const res = await fetch('/print', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al imprimir');
+    document.getElementById('qp-input').value = '';
+    showToast(`Enviado (${data.status})`);
+    loadLive();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Imprimir';
+  }
 });
 
 // User Creation Modal
@@ -361,24 +393,29 @@ async function loadLive() {
 
     const agentsWrap = document.getElementById('agents-list');
     const agents = data.agents || [];
+
+    // Sync Quick Print agent selector
+    const qpSel = document.getElementById('qp-agent');
+    const qpBtn = document.getElementById('qp-btn');
+    if (qpSel) {
+      const prevVal = qpSel.value;
+      if (!agents.length) {
+        qpSel.innerHTML = '<option value="">Sin agentes</option>';
+        if (qpBtn) qpBtn.disabled = true;
+      } else {
+        qpSel.innerHTML = agents.map((ag) => `<option value="${escapeAttr(ag.agent_id)}">${escapeHtml(ag.agent_id)}</option>`).join('');
+        if (prevVal && agents.some((a) => a.agent_id === prevVal)) {
+          qpSel.value = prevVal;
+        }
+        if (qpBtn && qpBtn.textContent !== 'Enviando...') qpBtn.disabled = false;
+      }
+    }
     const sampleAgent = agents[0]?.agent_id || 'TU_AGENT_ID';
     const sampleLan = agents[0]?.lan_url || 'http://192.168.1.100:7777';
     const samplePrinter = agents[0]?.printers?.[0]?.alias || 'impresora_1';
     const apiExampleEl = document.getElementById('server-api-example');
     if (apiExampleEl) {
       serverSnippets = {
-        sdk: `<script src="${location.origin}/sdk.js"></script>
-<script>
-  AdePrint.init({
-    lanUrl: '${sampleLan}',
-    agentId: '${sampleAgent}'
-  });
-
-  await AdePrint.print({
-    printer: '${samplePrinter}',
-    url: 'https://tu-sistema.com/documento.pdf'
-  });
-</script>`,
         js: `await fetch('${endpointUrl}', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
