@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -148,6 +149,26 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 	defer cancel()
 
 	conn, _, err := websocket.DefaultDialer.DialContext(dialCtx, wsURL, hdr)
+	if err != nil {
+		// Fallback to Cloudflare 1.1.1.1 DNS in case the OS/ISP DNS has stale records
+		fbDialer := *websocket.DefaultDialer
+		fbDialer.NetDialContext = (&net.Dialer{
+			Timeout: 8 * time.Second,
+			Resolver: &net.Resolver{
+				PreferGo: true,
+				Dial: func(rctx context.Context, network, _ string) (net.Conn, error) {
+					d := net.Dialer{Timeout: 3 * time.Second}
+					return d.DialContext(rctx, "udp", "1.1.1.1:53")
+				},
+			},
+		}).DialContext
+		fbCtx, fbCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer fbCancel()
+		if fbConn, _, fbErr := fbDialer.DialContext(fbCtx, wsURL, hdr); fbErr == nil {
+			conn = fbConn
+			err = nil
+		}
+	}
 	if err != nil {
 		return err
 	}
