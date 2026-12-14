@@ -19,6 +19,7 @@ var (
 	ErrStationNotFound     = errors.New("equipo no registrado en AdePrint")
 	ErrStationBoundToOther = errors.New("este equipo ya está vinculado a otro dispositivo")
 	ErrDeviceQuotaExceeded = errors.New("límite de equipos alcanzado")
+	ErrDeviceCloned        = errors.New("dispositivo clonado o no coincide con el equipo original")
 )
 
 const maxInMemoryJobs = 200
@@ -52,6 +53,7 @@ type Station struct {
 	DeviceType    string `json:"device_type"` // pc | tablet | mobile
 	DeviceModel   string `json:"device_model,omitempty"`
 	BoundDeviceID string `json:"bound_device_id,omitempty"`
+	MAC           string `json:"mac,omitempty"`
 	LastIP        string `json:"last_ip,omitempty"`
 	LastSeen      int64  `json:"last_seen,omitempty"`
 	CreatedAt     int64  `json:"created_at"`
@@ -390,17 +392,57 @@ func (s *Store) BindOrVerifyStation(_ context.Context, stationID, deviceID, devi
 	return Station{}, ErrStationNotFound
 }
 
-// AutoRegisterOrVerifyDevice allows zero-config onboarding for up to maxDevices:
-// - If deviceID is already registered in any station, it is allowed immediately.
-// - If deviceID is new and len(stations) < maxDevices (or maxDevices <= 0), it auto-registers.
-// - If the quota is full, it returns ErrDeviceQuotaExceeded until an old station is deleted.
-func (s *Store) AutoRegisterOrVerifyDevice(_ context.Context, deviceID, deviceName, deviceType, deviceModel, ip string, maxDevices int) (Station, error) {
+// AutoRegisterOrVerifyDevice unifies LAN (hardware MAC via ARP) and 4G/Cloud (device_id + anti-clone):
+// - On LAN with MAC: hardware MAC is authoritative; cloning the same device_id onto another MAC returns ErrDeviceCloned.
+// - On 4G/Cloud (no MAC): binds by device_id and rejects platform switches or simultaneous different IPs (<60s).
+// - New devices auto-register until maxDevices is reached, then return ErrDeviceQuotaExceeded.
+func (s *Store) AutoRegisterOrVerifyDevice(_ context.Context, deviceID, mac, deviceName, deviceType, deviceModel, ip string, maxDevices int) (Station, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now().Unix()
 
-	for i := range s.stations {
-		if s.stations[i].BoundDeviceID == deviceID {
+	// 1. On LAN with hardware MAC: match by MAC first (survives DHCP IP changes)
+	if mac != "" {
+		for i := range s.stations {
+			if s.stations[i].MAC == mac {
+				s.stations[i].LastIP = ip
+				s.stations[i].LastSeen = now
+				if s.stations[i].BoundDeviceID == "" && deviceID != "" {
+					s.stations[i].BoundDeviceID = deviceID
+					_ = s.saveLocked()
+				}
+				if s.stations[i].DeviceModel == "" && deviceModel != "" {
+					s.stations[i].DeviceModel = deviceModel
+				}
+				return s.stations[i], nil
+			}
+		}
+	}
+
+	// 2. Match by deviceID (handles returning 4G/Cloud devices & first LAN visit of a 4G device)
+	if deviceID != "" {
+		for i := range s.stations {
+			if s.stations[i].BoundDeviceID != deviceID {
+				continue
+			}
+			// Anti-clone on LAN: same device_id appearing from a different physical MAC
+			if mac != "" {
+				if s.stations[i].MAC != "" && s.stations[i].MAC != mac {
+					return s.stations[i], ErrDeviceCloned
+				}
+				if s.stations[i].MAC == "" {
+					s.stations[i].MAC = mac
+					_ = s.saveLocked()
+				}
+			} else {
+				// Anti-clone on 4G/Cloud: platform mismatch or simultaneous different public IP (<60s)
+				if isPlatformConflict(s.stations[i].DeviceModel, deviceModel) {
+					return s.stations[i], ErrDeviceCloned
+				}
+				if s.stations[i].LastIP != "" && ip != "" && s.stations[i].LastIP != ip && (now-s.stations[i].LastSeen) < 60 {
+					return s.stations[i], ErrDeviceCloned
+				}
+			}
 			s.stations[i].LastIP = ip
 			s.stations[i].LastSeen = now
 			if s.stations[i].DeviceModel == "" && deviceModel != "" {
@@ -410,6 +452,7 @@ func (s *Store) AutoRegisterOrVerifyDevice(_ context.Context, deviceID, deviceNa
 		}
 	}
 
+	// 3. New device: enforce maxDevices quota
 	if maxDevices > 0 && len(s.stations) >= maxDevices {
 		return Station{}, ErrDeviceQuotaExceeded
 	}
@@ -419,18 +462,25 @@ func (s *Store) AutoRegisterOrVerifyDevice(_ context.Context, deviceID, deviceNa
 	}
 	name := deviceName
 	if name == "" {
-		if deviceModel != "" && deviceModel != "Equipo LAN" && deviceModel != "Dispositivo" {
+		if deviceID != "" && len(deviceID) <= 32 {
+			name = deviceID
+		} else if deviceModel != "" && deviceModel != "Equipo LAN" && deviceModel != "Dispositivo" {
 			name = fmt.Sprintf("%s #%d", deviceModel, len(s.stations)+1)
 		} else {
 			name = fmt.Sprintf("Equipo #%d", len(s.stations)+1)
 		}
+	}
+	boundID := deviceID
+	if boundID == "" && mac != "" {
+		boundID = "mac:" + mac
 	}
 
 	st := Station{
 		ID:            fmt.Sprintf("st_%d", time.Now().UnixNano()),
 		Name:          name,
 		DeviceType:    deviceType,
-		BoundDeviceID: deviceID,
+		BoundDeviceID: boundID,
+		MAC:           mac,
 		DeviceModel:   deviceModel,
 		LastIP:        ip,
 		LastSeen:      now,
@@ -441,6 +491,16 @@ func (s *Store) AutoRegisterOrVerifyDevice(_ context.Context, deviceID, deviceNa
 		return Station{}, err
 	}
 	return st, nil
+}
+
+func isPlatformConflict(registered, incoming string) bool {
+	if registered == "" || incoming == "" {
+		return false
+	}
+	if registered == "Dispositivo" || registered == "Equipo LAN" || incoming == "Dispositivo" || incoming == "Equipo LAN" {
+		return false
+	}
+	return registered != incoming
 }
 
 func (s *Store) TouchStation(_ context.Context, id, ip string) {

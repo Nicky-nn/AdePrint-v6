@@ -195,6 +195,10 @@ AdePrint v6.0 - Nube OK</textarea>
 </html>`;
 
 function extractClientIP(req) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (cf) return String(cf).split(',')[0].trim();
+  const real = req.headers['x-real-ip'];
+  if (real) return String(real).split(',')[0].trim();
   const fwd = req.headers['x-forwarded-for'];
   if (fwd) return String(fwd).split(',')[0].trim();
   return String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
@@ -1102,7 +1106,7 @@ export function createServer(customOpts = {}) {
           user_agent: req.headers['user-agent'] || '',
           client_ip: clientIP,
         });
-        const isBindErr = ack.status === 'error' && /límite alcanzado|vinculado a otro|pertenece a otro|no registrado|no autorizado|obligatorio/i.test(String(ack.error || ''));
+        const isBindErr = ack.status === 'error' && /límite alcanzado|clonado|vinculado a otro|pertenece a otro|no registrado|no autorizado|obligatorio/i.test(String(ack.error || ''));
         const code = isBindErr ? 403 : (ack.status === 'error' || ack.status === 'expired' ? 422 : 200);
         sendJSON(res, code, ack);
       } catch (err) {

@@ -263,13 +263,14 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 	if deviceID == "" {
 		deviceID = bodyDeviceID
 	}
-	if deviceID == "" {
-		writeErr(w, http.StatusForbidden, "device_id es obligatorio para identificar el equipo")
-		return
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
+	}
+	mac := discovery.LookupMAC(host)
+	if deviceID == "" && mac == "" {
+		writeErr(w, http.StatusForbidden, "device_id es obligatorio para identificar el equipo")
+		return
 	}
 	devType, devModel := detectDeviceFromUA(r.UserAgent())
 	var st store.Station
@@ -288,9 +289,13 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 		if maxStr, ok, _ := s.store.GetState(r.Context(), "max_devices"); ok && maxStr != "" {
 			maxDev, _ = strconv.Atoi(maxStr)
 		}
-		st, err = s.store.AutoRegisterOrVerifyDevice(r.Context(), deviceID, job.Source, devType, devModel, host, maxDev)
+		st, err = s.store.AutoRegisterOrVerifyDevice(r.Context(), deviceID, mac, job.Source, devType, devModel, host, maxDev)
 		if errors.Is(err, store.ErrDeviceQuotaExceeded) {
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("límite alcanzado: tu plan permite hasta %d equipo(s). Eliminá uno en AdePrint para liberar cupo.", maxDev))
+			return
+		}
+		if errors.Is(err, store.ErrDeviceCloned) {
+			writeErr(w, http.StatusForbidden, "dispositivo clonado: este device_id ya está casado con otro equipo físico")
 			return
 		}
 	}

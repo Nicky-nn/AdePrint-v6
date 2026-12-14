@@ -289,7 +289,7 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 					if srcName == "cloud" || srcName == "web" || srcName == env.ClientIP {
 						srcName = ""
 					}
-					st, err = c.store.AutoRegisterOrVerifyDevice(ctx, devID, srcName, devType, devModel, env.ClientIP, maxDev)
+					st, err = c.store.AutoRegisterOrVerifyDevice(ctx, devID, "", srcName, devType, devModel, env.ClientIP, maxDev)
 				}
 				if err != nil {
 					msg := "dispositivo no autorizado"
@@ -297,6 +297,8 @@ func (c *Client) connectAndServeWS(ctx context.Context, relayURL, apiKey string)
 						msg = "equipo no registrado en AdePrint"
 					} else if errors.Is(err, store.ErrStationBoundToOther) {
 						msg = fmt.Sprintf("este enlace ya está vinculado a otro dispositivo (%s)", st.DeviceModel)
+					} else if errors.Is(err, store.ErrDeviceCloned) {
+						msg = "dispositivo clonado: este device_id pertenece a otro equipo o está activo en otra ubicación"
 					} else if errors.Is(err, store.ErrDeviceQuotaExceeded) {
 						maxStr, _, _ := c.store.GetState(ctx, "max_devices")
 						msg = fmt.Sprintf("límite alcanzado: tu plan permite hasta %s equipo(s). Eliminá uno en AdePrint para liberar cupo.", maxStr)
