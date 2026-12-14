@@ -58,6 +58,21 @@ test('AdePrint lightweight Node relay: WS connect, /api/live, /printers, and sma
     const ack = await printRes.json();
     assert.equal(ack.status, 'printed');
 
+    // 5. Burst test: send 15 concurrent jobs — all must queue & complete without 429 drops
+    const burst = await Promise.all(
+      Array.from({ length: 15 }, (_, i) =>
+        fetch(`${addr}/print`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ payload: `Ticket burst #${i + 1}` }),
+        }).then(async (r) => ({ status: r.status, body: await r.json() }))
+      )
+    );
+    for (const item of burst) {
+      assert.equal(item.status, 200);
+      assert.equal(item.body.status, 'printed');
+    }
+
     ws.close();
   } finally {
     await app.close();

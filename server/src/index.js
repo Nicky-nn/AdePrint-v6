@@ -70,16 +70,20 @@ export function createServer(customOpts = {}) {
     host: process.env.ADEPRINT_SERVER_HOST || '0.0.0.0',
     printTimeoutMs: Number(process.env.ADEPRINT_PRINT_TIMEOUT_MS || 25000),
     maxPayloadBytes: Number(process.env.ADEPRINT_MAX_PAYLOAD_BYTES || 25 * 1024 * 1024),
+    maxBufferedBytes: Number(process.env.ADEPRINT_MAX_BUFFERED_BYTES || 16 * 1024 * 1024),
+    maxInflight: Number(process.env.ADEPRINT_MAX_INFLIGHT || 10),
+    maxQueueSize: Number(process.env.ADEPRINT_MAX_QUEUE_SIZE || 500),
     pingIntervalMs: Number(process.env.ADEPRINT_PING_INTERVAL_MS || 25000),
     pongTimeoutMs: Number(process.env.ADEPRINT_PONG_TIMEOUT_MS || 55000),
     ...customOpts,
   };
 
   // Pure in-memory state (ultra low RAM, zero DB overhead)
-  let agent = null; // { socket, lastPongAt, connectedAt, pending: Map<reqId, {resolve, reject, timer}> }
+  let agent = null; // { socket, lastPongAt, connectedAt, pending: Map<reqId, {resolve, reject, timer, jobId}> }
   let lanInfo = { ip: '', port: 7777 };
   let printers = [];
   const recentJobs = []; // newest first
+  const waitQueue = []; // FIFO queue when inflight >= maxInflight
 
   function recordJob(job) {
     const idx = recentJobs.findIndex((j) => j.job_id === job.job_id);
@@ -103,8 +107,13 @@ export function createServer(customOpts = {}) {
     }
     for (const [reqId, entry] of target.pending.entries()) {
       clearTimeout(entry.timer);
-      entry.reject(new Error('agent disconnected'));
+      entry.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
       target.pending.delete(reqId);
+    }
+    while (waitQueue.length > 0) {
+      const q = waitQueue.shift();
+      recordJob({ job_id: q.job.job_id, status: 'error', detail: 'agente desconectado', updated_at: Math.floor(Date.now() / 1000) });
+      q.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
     }
     try {
       target.socket.terminate();
@@ -113,11 +122,20 @@ export function createServer(customOpts = {}) {
     }
   }
 
-  function dispatchPrint(job) {
-    if (!isAgentOnline()) {
-      return Promise.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
-    }
+  function drainQueue() {
+    if (!isAgentOnline()) return;
     const currentAgent = agent;
+    while (
+      waitQueue.length > 0 &&
+      currentAgent.pending.size < opts.maxInflight &&
+      currentAgent.socket.bufferedAmount <= opts.maxBufferedBytes
+    ) {
+      const item = waitQueue.shift();
+      sendOverWS(currentAgent, item.job, item.resolve, item.reject);
+    }
+  }
+
+  function sendOverWS(currentAgent, job, resolve, reject) {
     const reqId = randomId('req');
     const frame = JSON.stringify({ type: 'print_job', request_id: reqId, job });
 
@@ -130,23 +148,52 @@ export function createServer(customOpts = {}) {
       updated_at: Math.floor(Date.now() / 1000),
     });
 
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+    const timer = setTimeout(() => {
+      currentAgent.pending.delete(reqId);
+      recordJob({ job_id: job.job_id, status: 'error', detail: 'tiempo agotado', updated_at: Math.floor(Date.now() / 1000) });
+      reject(Object.assign(new Error('tiempo de espera agotado'), { statusCode: 504 }));
+      drainQueue();
+    }, opts.printTimeoutMs);
+
+    currentAgent.pending.set(reqId, { resolve, reject, timer, jobId: job.job_id });
+
+    currentAgent.socket.send(frame, (err) => {
+      if (err) {
+        clearTimeout(timer);
         currentAgent.pending.delete(reqId);
-        recordJob({ job_id: job.job_id, status: 'error', detail: 'tiempo agotado', updated_at: Math.floor(Date.now() / 1000) });
-        reject(Object.assign(new Error('tiempo de espera agotado'), { statusCode: 504 }));
-      }, opts.printTimeoutMs);
+        recordJob({ job_id: job.job_id, status: 'error', detail: 'error de envío', updated_at: Math.floor(Date.now() / 1000) });
+        reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
+        drainQueue();
+      }
+    });
+  }
 
-      currentAgent.pending.set(reqId, { resolve, reject, timer, jobId: job.job_id });
-
-      currentAgent.socket.send(frame, (err) => {
-        if (err) {
-          clearTimeout(timer);
-          currentAgent.pending.delete(reqId);
-          recordJob({ job_id: job.job_id, status: 'error', detail: 'error de envío', updated_at: Math.floor(Date.now() / 1000) });
-          reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
-        }
-      });
+  function dispatchPrint(job) {
+    if (!isAgentOnline()) {
+      return Promise.reject(Object.assign(new Error('agente desconectado'), { statusCode: 503 }));
+    }
+    if (waitQueue.length >= opts.maxQueueSize) {
+      return Promise.reject(Object.assign(new Error('cola de impresión llena'), { statusCode: 503 }));
+    }
+    return new Promise((resolve, reject) => {
+      const currentAgent = agent;
+      if (
+        currentAgent.pending.size < opts.maxInflight &&
+        currentAgent.socket.bufferedAmount <= opts.maxBufferedBytes
+      ) {
+        sendOverWS(currentAgent, job, resolve, reject);
+      } else {
+        // Queue in FIFO order so no print job is dropped during bursts
+        recordJob({
+          job_id: job.job_id,
+          printer_alias: job.printer_alias || '(predeterminada)',
+          source: job.source || 'web',
+          status: 'queued',
+          detail: `En cola (#${waitQueue.length + 1})`,
+          updated_at: Math.floor(Date.now() / 1000),
+        });
+        waitQueue.push({ job, resolve, reject });
+      }
     });
   }
 
@@ -193,6 +240,7 @@ export function createServer(customOpts = {}) {
             updated_at: Math.floor(Date.now() / 1000),
           });
           entry.resolve(ack);
+          drainQueue();
         }
         return;
       }
@@ -281,6 +329,7 @@ export function createServer(customOpts = {}) {
       sendJSON(res, 200, {
         agent_online: isAgentOnline(),
         sending_count: activeSending,
+        queued_count: waitQueue.length,
         lan_ip: lanInfo.ip,
         lan_url: lanInfo.ip ? `http://${lanInfo.ip}:${lanInfo.port}` : '',
         printers,

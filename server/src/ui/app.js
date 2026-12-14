@@ -40,13 +40,14 @@ document.getElementById('test-print-btn').addEventListener('click', async () => 
 
 function dotClass(st) {
   if (st === 'online' || st === 'printed') return 'ok';
-  if (st === 'sending') return 'warn';
+  if (st === 'sending' || st === 'queued') return 'warn';
   return 'err';
 }
 
 function statusLabel(st) {
   const m = {
     sending: 'Enviando al agente...',
+    queued: 'En cola',
     printed: 'Impreso',
     already_printed: 'Duplicado',
     expired: 'Expirado',
@@ -73,13 +74,13 @@ async function loadLive() {
     const hubText = document.getElementById('hub-state-text');
     const incTitle = document.getElementById('incoming-title');
 
-    if (data.sending_count > 0) {
+    if (data.sending_count > 0 || data.queued_count > 0) {
       topPill.className = 'pill warn';
       topDot.className = 'dot warn';
-      topText.textContent = 'Enviando al agente...';
+      topText.textContent = data.queued_count > 0 ? `En cola (${data.queued_count})` : 'Enviando al agente...';
       hubDot.className = 'dot warn';
       hubText.textContent = 'Mandando al agente';
-      incTitle.textContent = `Conectado · Enviando (${data.sending_count})`;
+      incTitle.textContent = `Conectado · ${data.sending_count} enviando${data.queued_count > 0 ? ' · ' + data.queued_count + ' en cola' : ''}`;
     } else if (data.agent_online) {
       topPill.className = 'pill ok';
       topDot.className = 'dot ok';
