@@ -251,10 +251,13 @@ export function createServer(customOpts = {}) {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = urlObj.pathname;
 
-    // Static UI assets
+    // Static UI assets (no-cache so redeploys never load stale CSS/JS)
     if (req.method === 'GET' && STATIC_FILES[pathname]) {
       const asset = STATIC_FILES[pathname];
-      res.writeHead(200, { 'Content-Type': asset.type });
+      res.writeHead(200, {
+        'Content-Type': asset.type,
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+      });
       res.end(asset.body);
       return;
     }
