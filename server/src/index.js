@@ -1007,39 +1007,34 @@ export function createServer(customOpts = {}) {
       return;
     }
 
-    // Open printers listing (optional ?agent_id=...)
+    // Printers listing scoped strictly to a single agent_id (never leaks other customers' agents)
     if (req.method === 'GET' && pathname === '/printers') {
-      const reqAgentId = urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || '';
-      if (reqAgentId) {
-        const ag = agents.get(String(reqAgentId).trim());
-        sendJSON(res, 200, {
-          agent_id: reqAgentId,
-          online: isOnline(ag),
-          lan_ip: ag?.lanIP || '',
-          lan_url: ag?.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
-          printers: ag?.printers || [],
-        });
+      const reqAgentId = String(urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || '').trim();
+      if (!reqAgentId) {
+        sendJSON(res, 400, { error: 'agent_id es obligatorio: GET /printers?agent_id=ag_xxxxxxxx' });
         return;
       }
-      const live = onlineAgents();
+      const ag = agents.get(reqAgentId);
       sendJSON(res, 200, {
-        online: live.length > 0,
-        agents: live.map((ag) => ({
-          agent_id: ag.id,
-          lan_ip: ag.lanIP,
-          lan_url: ag.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
-          printers: ag.printers,
-        })),
+        agent_id: reqAgentId,
+        online: isOnline(ag),
+        lan_ip: ag?.lanIP || '',
+        lan_url: ag?.lanIP ? `http://${ag.lanIP}:${ag.lanPort}` : '',
+        printers: ag?.printers || [],
       });
       return;
     }
 
-    // Compatibility LAN info endpoint for POS SDK
+    // Compatibility LAN info endpoint (scoped strictly to agent_id)
     if (req.method === 'GET' && pathname === '/api/branch/lan-info') {
-      const reqAgentId = urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || '';
-      const ag = reqAgentId ? agents.get(String(reqAgentId).trim()) : onlineAgents()[0];
+      const reqAgentId = String(urlObj.searchParams.get('agent_id') || req.headers['x-agent-id'] || '').trim();
+      if (!reqAgentId) {
+        sendJSON(res, 400, { error: 'agent_id es obligatorio' });
+        return;
+      }
+      const ag = agents.get(reqAgentId);
       sendJSON(res, 200, {
-        agent_id: ag?.id || '',
+        agent_id: ag?.id || reqAgentId,
         online: isOnline(ag),
         lan_ip: ag?.lanIP || '',
         lan_port: ag?.lanPort || 7777,

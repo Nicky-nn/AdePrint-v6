@@ -91,6 +91,14 @@ test('AdePrint server: encrypted Superadmin onboarding/login + multi-agent routi
     const live = await (await fetch(`${addr}/api/live`, { headers: { Cookie: cookie } })).json();
     assert.equal(live.agents_online, 2);
 
+    // GET /printers without agent_id must be rejected (400) so it never leaks other customers' agents
+    const printersNoAgent = await fetch(`${addr}/printers`);
+    assert.equal(printersNoAgent.status, 400);
+    const printersA = await (await fetch(`${addr}/printers?agent_id=ag_oficina_a`)).json();
+    assert.equal(printersA.agent_id, 'ag_oficina_a');
+    assert.equal(printersA.online, true);
+    assert.equal(printersA.printers.length, 1);
+
     // Omitting station_id or device_id must be rejected with 403 (anti-scripting enforcement)
     const noStation = await fetch(`${addr}/print`, {
       method: 'POST',

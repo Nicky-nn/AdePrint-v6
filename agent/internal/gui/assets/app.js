@@ -923,20 +923,21 @@ async function loadStatus() {
         const printEndpoint = hasCloud ? `${cloudBase}/print` : `${state.lanUrl}/print`;
 
         agentSnippets = {
-            js: `await fetch('${printEndpoint}', {
+            js: `${hasCloud ? "// ID único automático por tablet/PC (se guarda 1 vez en el equipo)\nconst devId = localStorage.adeprint_dev ||= 'dev_' + crypto.randomUUID().slice(0, 12);\n\n" : "// En red LAN no hace falta device_id (se identifica por MAC física)\n"}await fetch('${printEndpoint}', {
   method: 'POST',${hasCloud ? "" : "\n  targetAddressSpace: 'local',"}
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({${hasCloud ? `\n    agent_id: '${agentId}',` : ""}
-    printer_alias: '${firstPrinter}',
+  body: JSON.stringify({${hasCloud ? `\n    agent_id: '${agentId}',\n    device_id: devId,` : ""}
+    printer_alias: '${firstPrinter}', // opcional si solo hay 1 impresora
     url: 'https://tu-sistema.com/documento.pdf'
   })
-});`,
+});
+// Opcional para listar impresoras: GET ${hasCloud ? `${cloudBase}/printers?agent_id=${agentId}` : `${state.lanUrl}/printers`}`,
             php: `$ch = curl_init('${printEndpoint}');
 curl_setopt_array($ch, [
   CURLOPT_POST => true,
   CURLOPT_RETURNTRANSFER => true,
   CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-  CURLOPT_POSTFIELDS => json_encode([${hasCloud ? `\n    'agent_id' => '${agentId}',` : ""}
+  CURLOPT_POSTFIELDS => json_encode([${hasCloud ? `\n    'agent_id' => '${agentId}',\n    'device_id' => $deviceId,` : ""}
     'printer_alias' => '${firstPrinter}',
     'url' => 'https://tu-sistema.com/documento.pdf'
   ])
@@ -944,13 +945,13 @@ curl_setopt_array($ch, [
 $res = curl_exec($ch);`,
             python: `import requests
 
-requests.post('${printEndpoint}', json={${hasCloud ? `\n    'agent_id': '${agentId}',` : ""}
+requests.post('${printEndpoint}', json={${hasCloud ? `\n    'agent_id': '${agentId}',\n    'device_id': 'equipo-01',` : ""}
     'printer_alias': '${firstPrinter}',
     'url': 'https://tu-sistema.com/documento.pdf'
 })`,
             curl: `curl -X POST ${printEndpoint} \\
   -H "Content-Type: application/json" \\
-  -d '{${hasCloud ? `"agent_id":"${agentId}",` : ""}"printer_alias":"${firstPrinter}","url":"https://tu-sistema.com/documento.pdf"}'`,
+  -d '{${hasCloud ? `"agent_id":"${agentId}","device_id":"equipo-01",` : ""}"printer_alias":"${firstPrinter}","url":"https://tu-sistema.com/documento.pdf"}'`,
             pdf_file: `curl -X POST ${state.lanUrl}/print \\
   -F "printer_alias=${firstPrinter}" \\
   -F "file=@documento.pdf"`

@@ -416,16 +416,22 @@ async function loadLive() {
     const apiExampleEl = document.getElementById('server-api-example');
     if (apiExampleEl) {
       serverSnippets = {
-        js: `await fetch('${endpointUrl}', {
+        js: `// ID único automático por tablet/PC (se guarda 1 vez en el equipo)
+const devId = localStorage.adeprint_dev ||= 'dev_' + crypto.randomUUID().slice(0, 12);
+
+// 1 sola llamada para imprimir (PDF, imagen, URL o texto)
+await fetch('${endpointUrl}', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
     agent_id: '${sampleAgent}',
-    device_id: 'equipo-01', // único por equipo (se auto-registra hasta max_devices)
-    printer_alias: '${samplePrinter}',
+    device_id: devId,
+    printer_alias: '${samplePrinter}', // opcional si solo hay 1 impresora
     url: 'https://tu-sistema.com/documento.pdf'
   })
-});`,
+});
+// Opcional para listar impresoras en Ajustes del POS:
+// GET ${location.origin}/printers?agent_id=${sampleAgent}`,
         php: `$ch = curl_init('${endpointUrl}');
 curl_setopt_array($ch, [
   CURLOPT_POST => true,
@@ -433,7 +439,7 @@ curl_setopt_array($ch, [
   CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
   CURLOPT_POSTFIELDS => json_encode([
     'agent_id' => '${sampleAgent}',
-    'device_id' => 'equipo-01',
+    'device_id' => $deviceId, // único por equipo
     'printer_alias' => '${samplePrinter}',
     'url' => 'https://tu-sistema.com/documento.pdf'
   ])
@@ -443,7 +449,7 @@ $res = curl_exec($ch);`,
 
 requests.post('${endpointUrl}', json={
     'agent_id': '${sampleAgent}',
-    'device_id': 'equipo-01',
+    'device_id': 'equipo-01',  # único por equipo
     'printer_alias': '${samplePrinter}',
     'url': 'https://tu-sistema.com/documento.pdf'
 })`,
